@@ -154,6 +154,20 @@ export function setupIpc(deps: RouterDeps): IpcApi {
       }
       if (isDbHostMethod(method)) {
         // conn.test 自带配置；其余方法按 connId 解出配置（含解密密码）随消息下发
+        if (method === 'transfer.start') {
+          // 数据传输要源/目标两条连接
+          const d = v.data as { sourceConnId: string; targetConnId: string };
+          try {
+            const params = {
+              ...(d as Record<string, unknown>),
+              _source: resolveConn(d.sourceConnId),
+              _target: resolveConn(d.targetConnId),
+            };
+            return await dbhost.invoke({ id, method, params });
+          } catch (e) {
+            return { id, ok: false, error: toAppError(e) };
+          }
+        }
         let conn: ConnConfigWithSecret | undefined;
         if (method !== 'conn.test' && method !== 'sys.echo') {
           const connId = (v.data as { connId?: string })?.connId;
@@ -198,16 +212,31 @@ export function setupIpc(deps: RouterDeps): IpcApi {
     }
 
     let conn: ConnConfigWithSecret | undefined;
-    const connId = (v.data as { connId?: string })?.connId;
-    if (connId) {
+    let forwardParams: unknown = v.data;
+    if (method === 'transfer.start') {
+      // 数据传输：注入源/目标双连接配置
+      const d = v.data as { sourceConnId: string; targetConnId: string };
       try {
-        conn = resolveConn(connId);
+        forwardParams = {
+          ...(d as Record<string, unknown>),
+          _source: resolveConn(d.sourceConnId),
+          _target: resolveConn(d.targetConnId),
+        };
       } catch (e) {
         return { error: toAppError(e) };
       }
+    } else {
+      const connId = (v.data as { connId?: string })?.connId;
+      if (connId) {
+        try {
+          conn = resolveConn(connId);
+        } catch (e) {
+          return { error: toAppError(e) };
+        }
+      }
     }
 
-    return dbhost.stream({ id, method, params: v.data }, onEvent, conn);
+    return dbhost.stream({ id, method, params: forwardParams }, onEvent, conn);
   };
 
   /** IPC 边界返回值必须可结构化克隆 —— 显式标注，函数混入时编译期即报错 */

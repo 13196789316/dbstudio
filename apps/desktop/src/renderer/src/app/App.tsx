@@ -6,7 +6,9 @@ import { ConnectionTree } from '@/features/explorer/ConnectionTree';
 import { EditorWorkspace } from '@/features/editor/EditorWorkspace';
 import { CommandPalette } from '@/features/palette/CommandPalette';
 import { ShortcutsDialog } from '@/features/palette/ShortcutsDialog';
+import { TransferDialog } from '@/features/transfer/TransferDialog';
 import { useWorkspace } from '@/stores/workspace';
+import { useTransfer } from '@/stores/transfer';
 
 export function App() {
   const initTheme = useTheme((s) => s.init);
@@ -14,6 +16,10 @@ export function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [sidebarVisible, setSidebarVisible] = useState(true);
+  const transferOpen = useTransfer((s) => s.open);
+  const transferClose = useTransfer((s) => s.close);
+  const transferSrcConn = useTransfer((s) => s.sourceConnId);
+  const transferSrcDb = useTransfer((s) => s.sourceDb);
 
   useEffect(() => {
     void initTheme();
@@ -96,6 +102,12 @@ export function App() {
         onShowShortcuts={() => setShortcutsOpen(true)}
       />
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <TransferDialog
+        open={transferOpen}
+        onClose={transferClose}
+        initialSourceConnId={transferSrcConn}
+        initialSourceDb={transferSrcDb}
+      />
     </div>
   );
 }

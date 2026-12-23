@@ -272,6 +272,72 @@ app.whenReady().then(() => {
             console.error(`[e2e] ${t.name}: erGraph EXCEPTION`, e);
           }
 
+          // 数据传输（源=AFS 只读，目标=tempdb 自清理，不碰用户数据）
+          try {
+            if (t.type === 'mssql') {
+              const srcTable = (objs.ok ? (objs.result as { name: string }[]) : [])[0]?.name;
+              if (srcTable) {
+                await ipc.callRpc('db.execute', {
+                  connId,
+                  sql: `IF OBJECT_ID('tempdb.dbo.${srcTable}') IS NOT NULL DROP TABLE tempdb.dbo.[${srcTable}]`,
+                });
+
+                const report = await new Promise<string>((resolve) => {
+                  const seen: string[] = [];
+                  void ipc
+                    .callStream(
+                      'transfer.start',
+                      {
+                        sourceConnId: connId,
+                        sourceDatabase: t.database ?? 'master',
+                        targetConnId: connId,
+                        targetDatabase: 'tempdb',
+                        tables: [srcTable],
+                        mode: 'structure+data',
+                        ifExists: 'replace',
+                        batchSize: 200,
+                      },
+                      (evt) => {
+                        if (evt.type === 'tableDone')
+                          seen.push(
+                            `${evt.table}=${evt.status}:${evt.rows}行${evt.detail ? `(${evt.detail})` : ''}`
+                          );
+                        if (evt.type === 'end' || evt.type === 'error')
+                          resolve(
+                            evt.type === 'error' ? `ERR:${evt.error.message}` : seen.join(' | ')
+                          );
+                      }
+                    )
+                    .catch((e) => resolve(`ERR:${e}`));
+                });
+                console.log(`[e2e] ${t.name}: transfer ${t.database}.${srcTable} → tempdb :: ${report}`);
+
+                // 校验目标表行数（与源表一致）
+                const srcCount = await ipc.callRpc('db.execute', {
+                  connId,
+                  sql: `SELECT COUNT(*) AS n FROM [${t.database ?? 'master'}].dbo.[${srcTable}]`,
+                });
+                const dstCount = await ipc.callRpc('db.execute', {
+                  connId,
+                  sql: `SELECT COUNT(*) AS n FROM tempdb.dbo.[${srcTable}]`,
+                });
+                const n1 = (srcCount as { result?: { rows?: { data: Record<string, unknown[]> }[] } }).result?.rows?.[0]?.data['n']?.[0];
+                const n2 = (dstCount as { result?: { rows?: { data: Record<string, unknown[]> }[] } }).result?.rows?.[0]?.data['n']?.[0];
+                console.log(
+                  `[e2e] ${t.name}: transfer 校验 → 源 ${n1} 行 / 目标 ${n2} 行 ${String(n1) === String(n2) ? '✅ 一致' : '❌ 不一致'}`
+                );
+
+                await ipc.callRpc('db.execute', {
+                  connId,
+                  sql: `DROP TABLE tempdb.dbo.[${srcTable}]`,
+                });
+                console.log(`[e2e] ${t.name}: transfer 临时表已清理`);
+              }
+            }
+          } catch (e) {
+            console.error(`[e2e] ${t.name}: transfer EXCEPTION`, e);
+          }
+
           // 执行计划（预估，不执行查询）
           try {
             const plan = await ipc.callRpc('db.explain', {

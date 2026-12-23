@@ -25,6 +25,7 @@ import {
 } from '@dbstudio/sql-intel';
 import { sessions, testConnection } from './sessions.ts';
 import { runExport } from './tasks/export.ts';
+import { runTransfer } from './tasks/transfer.ts';
 import type { Connection } from '@dbstudio/driver-core';
 
 interface ParentPort {
@@ -193,8 +194,14 @@ async function dispatch(
       return undefined;
     }
 
+    case 'transfer.start': {
+      void runTransferStream(id, p);
+      return undefined;
+    }
+
     case 'db.cancel':
-    case 'export.cancel': {
+    case 'export.cancel':
+    case 'transfer.cancel': {
       const streamId = String(p['streamId']);
       const ctrl = streams.get(streamId);
       ctrl?.abort();
@@ -441,10 +448,70 @@ async function runExportStream(
   }
 }
 
+/** 数据传输：tableDone* → progress* → end | error */
+async function runTransferStream(rpcId: string, p: Record<string, unknown>): Promise<void> {
+  const streamId = String(p['__streamId'] ?? rpcId);
+  const ctrl = new AbortController();
+  streams.set(streamId, ctrl);
+  const emit = (evt: StreamEvent) => send({ kind: 'stream', event: evt });
+
+  // 源/目标连接由主进程注入（凭据只在主进程内存中解密）
+  const sourceCfg = p['_source'] as import('@dbstudio/shared').ConnConfigWithSecret | undefined;
+  const targetCfg = p['_target'] as import('@dbstudio/shared').ConnConfigWithSecret | undefined;
+  if (!sourceCfg || !targetCfg) {
+    emit({
+      streamId,
+      type: 'error',
+      error: appError('ERR_INVALID_PARAMS', '缺少源/目标连接配置'),
+    });
+    streams.delete(streamId);
+    return;
+  }
+
+  const src = await sessions.acquire(sourceCfg);
+  const tgt = sourceCfg.id === targetCfg.id ? src : await sessions.acquire(targetCfg);
+  try {
+    const reports = await runTransfer({
+      source: src,
+      target: tgt,
+      sourceDb: String(p['sourceDatabase']),
+      targetDb: String(p['targetDatabase']),
+      tables: (p['tables'] ?? []) as string[],
+      mode: p['mode'] as never,
+      ifExists: p['ifExists'] as never,
+      batchSize: Number(p['batchSize'] ?? 200),
+      signal: ctrl.signal,
+      emit,
+      streamId,
+    });
+    const okCount = reports.filter((r) => r.status === 'ok').length;
+    const rows = reports.reduce((s, r) => s + r.rows, 0);
+    emit({
+      streamId,
+      type: 'end',
+      summary: {
+        rowCount: rows,
+        durationMs: 0,
+        message: `完成：${okCount}/${reports.length} 表，共 ${rows} 行`,
+        batches: reports.map((r) => ({
+          durationMs: 0,
+          affectedRows: r.rows,
+          message: `${r.table}: ${r.status}${r.detail ? ` (${r.detail})` : ''}`,
+        })),
+      },
+    });
+  } catch (e) {
+    if (!ctrl.signal.aborted) emit({ streamId, type: 'error', error: toAppError(e) });
+  } finally {
+    streams.delete(streamId);
+    sessions.release(src.id, src);
+    if (tgt !== src) sessions.release(tgt.id, tgt);
+  }
+}
+
 parentPort?.on('message', (event) => {
   const msg = event.data as DbHostInbound;
   if (!msg || typeof msg !== 'object') return;
-
   switch (msg.kind) {
     case 'rpc':
       void handleRpc(

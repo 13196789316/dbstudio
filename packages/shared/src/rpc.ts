@@ -30,6 +30,14 @@ export type StreamEvent =
   | { streamId: string; type: 'meta'; meta: ResultSetMeta }
   | { streamId: string; type: 'chunk'; rows: RowBatch }
   | { streamId: string; type: 'progress'; loaded: number; done?: number }
+  | {
+      streamId: string;
+      type: 'tableDone';
+      table: string;
+      rows: number;
+      status: 'ok' | 'skipped' | 'failed' | 'structure-only';
+      detail?: string;
+    }
   | { streamId: string; type: 'end'; summary: ExecSummary }
   | { streamId: string; type: 'error'; error: AppError };
 
@@ -145,6 +153,22 @@ export interface RpcContract {
     result: QueryStreamResult;
   };
   'export.cancel': { params: { streamId: string }; result: undefined };
+
+  /* 数据传输（P2）：跨连接/跨库搬表 */
+  'transfer.start': {
+    params: {
+      sourceConnId: string;
+      sourceDatabase: string;
+      targetConnId: string;
+      targetDatabase: string;
+      tables: string[];
+      mode: 'structure+data' | 'structure' | 'data';
+      ifExists: 'skip' | 'replace' | 'append';
+      batchSize?: number;
+    };
+    result: QueryStreamResult;
+  };
+  'transfer.cancel': { params: { streamId: string }; result: undefined };
 
   /* 系统对话框 */
   'app.pickSavePath': {
@@ -277,6 +301,17 @@ export const RpcParamSchemas: { [M in RpcMethod]?: z.ZodTypeAny } = {
       .optional(),
   }),
   'export.cancel': z.object({ streamId: z.string().min(1) }),
+  'transfer.start': z.object({
+    sourceConnId: z.string().min(1),
+    sourceDatabase: z.string().min(1),
+    targetConnId: z.string().min(1),
+    targetDatabase: z.string().min(1),
+    tables: z.array(z.string()).min(1),
+    mode: z.enum(['structure+data', 'structure', 'data']),
+    ifExists: z.enum(['skip', 'replace', 'append']),
+    batchSize: z.number().int().positive().max(2000).optional(),
+  }),
+  'transfer.cancel': z.object({ streamId: z.string().min(1) }),
   'app.pickSavePath': z.object({
     title: z.string(),
     defaultName: z.string(),
@@ -347,6 +382,8 @@ const DBHOST_METHODS: ReadonlySet<string> = new Set([
   'db.explain',
   'export.start',
   'export.cancel',
+  'transfer.start',
+  'transfer.cancel',
   'table.fetchRows',
   'table.applyChanges',
   'table.getDef',
@@ -359,7 +396,7 @@ export function isDbHostMethod(method: string): boolean {
 }
 
 /** 流式方法：返回 streamId，结果走 StreamEvent */
-const STREAM_METHODS: ReadonlySet<string> = new Set(['db.query', 'export.start']);
+const STREAM_METHODS: ReadonlySet<string> = new Set(['db.query', 'export.start', 'transfer.start']);
 
 export function isStreamMethod(method: string): boolean {
   return STREAM_METHODS.has(method);

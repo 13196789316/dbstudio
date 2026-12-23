@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
+  ArrowRightLeft,
   FileText,
   Clock,
   Star,
@@ -16,6 +17,7 @@ import {
 import { cn } from '@dbstudio/ui-kit';
 import { useWorkspace } from '@/stores/workspace';
 import { useTheme } from '@/stores/theme';
+import { useTransfer } from '@/stores/transfer';
 
 export interface PaletteItem {
   id: string;
@@ -98,6 +100,17 @@ export function CommandPalette({ open, onClose, initialQuery = '', onShowShortcu
         const order = ['light', 'dark', 'system'] as const;
         const cur = useTheme.getState().mode;
         setTheme(order[(order.indexOf(cur) + 1) % 3]);
+        onClose();
+      },
+    });
+    out.push({
+      id: 'act:transfer',
+      title: '数据传输…',
+      subtitle: '跨连接/跨库搬表',
+      group: '动作',
+      icon: <ArrowRightLeft size={13} />,
+      run: () => {
+        useTransfer.getState().openWith();
         onClose();
       },
     });
