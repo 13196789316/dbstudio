@@ -9,7 +9,7 @@
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "build:mac": "electron-vite build && electron-builder --mac",
-    "build:win": "electron-vite build && electron-builder --win",
+    "build:win": "electron-vite build && sh ../../scripts/setup-nsis-mac.sh && electron-builder --win nsis --x64",
     "build:linux": "electron-vite build && electron-builder --linux"
   },
   "dependencies": {
