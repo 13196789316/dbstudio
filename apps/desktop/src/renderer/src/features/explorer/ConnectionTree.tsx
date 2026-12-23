@@ -1,0 +1,600 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Database,
+  Folder,
+  KeyRound,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Server,
+  Table2,
+  Trash2,
+  Eye,
+  AlertCircle,
+  AlertTriangle,
+  FileText,
+  Pencil,
+  Copy,
+} from 'lucide-react';
+import { Button, cn, ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut } from '@dbstudio/ui-kit';
+import type { ConnConfig, DatabaseInfo, DbObject } from '@dbstudio/shared';
+import { displayDbType } from '@dbstudio/shared';
+import { qualify } from '@dbstudio/sql-intel';
+import { rpc, errorMessage } from '@/lib/rpc';
+import { useWorkspace } from '@/stores/workspace';
+import { useSchemaVersion } from '@/stores/schema';
+import { NewConnectionDialog } from './NewConnectionDialog';
+
+type NodeKind = 'connection' | 'database' | 'category' | 'object';
+
+interface TreeNode {
+  id: string;
+  label: string;
+  kind: NodeKind;
+  meta?: string;
+  connId?: string;
+  /** 懒加载状态 */
+  children?: TreeNode[];
+  loadState?: 'idle' | 'loading' | 'loaded' | 'error';
+  errorText?: string;
+  /** 展开时要加载的载荷 */
+  payload?: {
+    connId: string;
+    schema?: string;
+    kind?: string;
+    /** kind === 'object' 时的目标表 */
+    tableRef?: { database: string; schema?: string; table: string };
+  };
+}
+
+export function ConnectionTree() {
+  const [connections, setConnections] = useState<ConnConfig[]>([]);
+  const [roots, setRoots] = useState<TreeNode[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [selected, setSelected] = useState<string | null>(null);
+  const [showNew, setShowNew] = useState(false);
+  const [editingConn, setEditingConn] = useState<ConnConfig | null>(null);
+  const schemaVersion = useSchemaVersion((s) => s.version);
+  const [stale, setStale] = useState(false);
+
+  // DDL 执行后提示树已过期
+  useEffect(() => {
+    if (schemaVersion > 0) setStale(true);
+  }, [schemaVersion]);
+
+  const rebuildRoots = useCallback((conns: ConnConfig[]) => {
+    setRoots(
+      conns.map((c) => ({
+        id: c.id,
+        label: c.name,
+        kind: 'connection' as const,
+        meta: `${displayDbType(c.type)}${c.readOnly ? ' · 只读' : ''}`,
+        connId: c.id,
+        loadState: 'idle' as const,
+        payload: { connId: c.id },
+      }))
+    );
+  }, []);
+
+  const reload = useCallback(async () => {
+    setLoading(true);
+    try {
+      const conns = await rpc('conn.list', undefined);
+      setConnections(conns);
+      rebuildRoots(conns);
+      setError(null);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [rebuildRoots]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  /* ---------------- 懒加载 ---------------- */
+
+  const loadChildren = useCallback(async (node: TreeNode) => {
+    if (node.loadState === 'loaded' || node.loadState === 'loading') return;
+
+    setRoots((prev) => updateNode(prev, node.id, (n) => ({ ...n, loadState: 'loading' })));
+
+    try {
+      let children: TreeNode[] = [];
+
+      if (node.kind === 'connection') {
+        const dbs = await rpc('meta.databases', { connId: node.connId! });
+        children = dbs.map((d: DatabaseInfo) => ({
+          id: `${node.id}/db/${d.name}`,
+          label: d.name,
+          kind: 'database' as const,
+          meta: d.compatibilityLevel ? `compat ${d.compatibilityLevel}` : undefined,
+          connId: node.connId,
+          loadState: 'idle' as const,
+          payload: { connId: node.connId!, schema: d.name },
+        }));
+      } else if (node.kind === 'database') {
+        // 数据库 → 对象分类
+        const schema = node.payload!.schema!;
+        children = [
+          { id: `${node.id}/cat/table`, label: '表', kind: 'category', connId: node.connId, loadState: 'idle', payload: { connId: node.connId!, schema, kind: 'table' } },
+          { id: `${node.id}/cat/view`, label: '视图', kind: 'category', connId: node.connId, loadState: 'idle', payload: { connId: node.connId!, schema, kind: 'view' } },
+          { id: `${node.id}/cat/function`, label: '函数', kind: 'category', connId: node.connId, loadState: 'idle', payload: { connId: node.connId!, schema, kind: 'function' } },
+        ];
+      } else if (node.kind === 'category') {
+        const { connId, schema, kind } = node.payload!;
+        const objs = await rpc('meta.objects', { connId, schema: schema!, kind });
+        children = objs.map((o: DbObject) => ({
+          id: `${node.id}/obj/${o.schema}.${o.name}`,
+          label: o.name,
+          kind: 'object' as const,
+          meta: o.schema && o.schema !== 'dbo' ? o.schema : undefined,
+          connId,
+          loadState: 'loaded' as const,
+          children: [],
+          payload: {
+            connId,
+            schema: schema!,
+            kind,
+            tableRef: {
+              database: schema!,
+              schema: o.schema,
+              table: o.name,
+            },
+          },
+        }));
+      }
+
+      setRoots((prev) =>
+        updateNode(prev, node.id, (n) => ({ ...n, children, loadState: 'loaded', errorText: undefined }))
+      );
+    } catch (e) {
+      setRoots((prev) =>
+        updateNode(prev, node.id, (n) => ({
+          ...n,
+          loadState: 'error',
+          errorText: errorMessage(e),
+          children: [],
+        }))
+      );
+    }
+  }, []);
+
+  const toggle = (node: TreeNode) => {
+    const isOpen = expanded.has(node.id);
+    setExpanded((s) => {
+      const next = new Set(s);
+      if (isOpen) next.delete(node.id);
+      else next.add(node.id);
+      return next;
+    });
+    if (!isOpen && node.children === undefined) void loadChildren(node);
+    if (!isOpen && node.loadState === 'error') void loadChildren(node);
+  };
+
+  const removeConn = async (id: string) => {
+    try {
+      await rpc('conn.remove', { id });
+      await reload();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+
+  /** 双击表对象 → 打开数据表 Tab */
+  const openTableTab = (node: TreeNode) => {
+    const ref = node.payload?.tableRef;
+    if (!ref || !node.connId) return;
+    useWorkspace.getState().openTab({
+      id: `table-${node.connId}-${ref.database}-${ref.schema ?? ''}-${ref.table}`,
+      title: ref.table,
+      kind: 'table',
+      connId: node.connId,
+      sql: '',
+      table: ref,
+    });
+  };
+
+  /** 打开表设计器 Tab */
+  const openDesignerTab = (node: TreeNode) => {
+    const ref = node.payload?.tableRef;
+    if (!ref || !node.connId) return;
+    useWorkspace.getState().openTab({
+      id: `design-${node.connId}-${ref.database}-${ref.schema ?? ''}-${ref.table}`,
+      title: `设计: ${ref.table}`,
+      kind: 'designer',
+      connId: node.connId,
+      sql: '',
+      table: ref,
+    });
+  };
+
+  /**
+   * 新建查询（绑定连接 + 数据库上下文）。
+   * 不在 SQL 里写 USE 语句 —— 数据库由查询窗口顶部的下拉控制。
+   */
+  const openQueryTab = (node: TreeNode, opts?: { database?: string; sql?: string }) => {
+    if (!node.connId) return;
+    const tabs = useWorkspace.getState().tabs;
+    // 数据库节点自己就是库名
+    const database = opts?.database ?? (node.kind === 'database' ? node.label : undefined);
+    useWorkspace.getState().openTab({
+      title: `查询 ${tabs.length + 1}`,
+      kind: 'query',
+      connId: node.connId,
+      database,
+      sql: opts?.sql ?? 'SELECT 1;\n',
+    });
+  };
+
+  const copyText = (text: string) => {
+    void navigator.clipboard.writeText(text);
+  };
+
+  /** 各节点的右键菜单 */
+  const renderMenu = (node: TreeNode, children: React.ReactNode) => {
+    const ref = node.payload?.tableRef;
+    const conns = connections;
+
+    const menuForConnection = (
+      <ContextMenuContent>
+        <ContextMenuItem onSelect={() => toggle(node)}>
+          <RefreshCw size={12} /> {expanded.has(node.id) ? '折叠' : '展开'}连接
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => openQueryTab(node)}>
+          <FileText size={12} /> 新建查询
+          <ContextMenuShortcut>⌘N</ContextMenuShortcut>
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => void loadChildren(node)}>
+          <RefreshCw size={12} /> 刷新
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          onSelect={() => {
+            const c = conns.find((x) => x.id === node.connId);
+            if (c) setEditingConn(c);
+          }}
+        >
+          <Pencil size={12} /> 编辑连接
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() => {
+            const c = conns.find((x) => x.id === node.connId);
+            if (!c) return;
+            const copy = { ...c, id: `conn-${Date.now().toString(36)}`, name: `${c.name} 副本` };
+            void rpc('conn.save', copy).then(reload);
+          }}
+        >
+          <Copy size={12} /> 复制连接
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => copyText(node.label)}>
+          <Copy size={12} /> 复制连接名
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem danger onSelect={() => node.connId && void removeConn(node.connId)}>
+          <Trash2 size={12} /> 删除连接
+        </ContextMenuItem>
+      </ContextMenuContent>
+    );
+
+    const menuForDatabase = (
+      <ContextMenuContent>
+        <ContextMenuItem onSelect={() => openQueryTab(node)}>
+          <FileText size={12} /> 新建查询
+          <ContextMenuShortcut>⌘N</ContextMenuShortcut>
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => copyText(node.label)}>
+          <Copy size={12} /> 复制库名
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => refreshNode(node)}>
+          <RefreshCw size={12} /> 刷新
+        </ContextMenuItem>
+      </ContextMenuContent>
+    );
+
+    const menuForCategory = (
+      <ContextMenuContent>
+        <ContextMenuItem onSelect={() => refreshNode(node)}>
+          <RefreshCw size={12} /> 刷新
+        </ContextMenuItem>
+      </ContextMenuContent>
+    );
+
+    const menuForObject = (
+      <ContextMenuContent>
+        <ContextMenuItem onSelect={() => openTableTab(node)}>
+          <Table2 size={12} /> 打开数据
+          <ContextMenuShortcut>双击</ContextMenuShortcut>
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => openDesignerTab(node)}>
+          <Pencil size={12} /> 设计表
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={() => ref && copyText(ref.table)}>
+          <Copy size={12} /> 复制表名
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() => {
+            if (!ref) return;
+            const dialect = conns.find((c) => c.id === node.connId)?.type === 'mssql' ? 'mssql' : 'mysql';
+            copyText(`SELECT * FROM ${qualify(dialect, ref)};`);
+          }}
+        >
+          <Copy size={12} /> 复制 SELECT 语句
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() => {
+            if (!ref) return;
+            openQueryTab(node, {
+              database: ref.database,
+              sql: `SELECT TOP 100 * FROM ${qualify('mssql', ref)};\n`,
+            });
+          }}
+        >
+          <FileText size={12} /> 在查询中打开
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={() => refreshNode(node)}>
+          <RefreshCw size={12} /> 刷新
+        </ContextMenuItem>
+      </ContextMenuContent>
+    );
+
+    const content =
+      node.kind === 'connection'
+        ? menuForConnection
+        : node.kind === 'database'
+          ? menuForDatabase
+          : node.kind === 'category'
+            ? menuForCategory
+            : menuForObject;
+
+    return (
+      <ContextMenu>
+        <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
+        {content}
+      </ContextMenu>
+    );
+  };
+
+  const refreshNode = (node: TreeNode) => {
+    setRoots((prev) =>
+      updateNode(prev, node.id, (n) => ({ ...n, children: undefined, loadState: 'idle' }))
+    );
+    setExpanded((s) => {
+      const next = new Set(s);
+      next.delete(node.id);
+      return next;
+    });
+    void loadChildren({ ...node, children: undefined, loadState: 'idle' });
+  };
+
+  /* ---------------- 渲染 ---------------- */
+
+  const renderNode = (node: TreeNode, depth: number) => {
+    const isOpen = expanded.has(node.id);
+    const isSelected = selected === node.id;
+    const canExpand = node.kind !== 'object';
+
+    return (
+      <div key={node.id}>
+        {renderMenu(
+          node,
+          <div
+            className={cn(
+              'tree-row group flex h-[26px] cursor-default items-center gap-1 rounded px-1.5 text-xs',
+              isSelected && 'active'
+            )}
+            style={{ paddingLeft: 8 + depth * 14 }}
+            onClick={() => {
+              setSelected(node.id);
+              if (canExpand) toggle(node);
+            }}
+            onDoubleClick={() => {
+              if (node.kind === 'object' && node.payload?.tableRef) {
+                openTableTab(node);
+              }
+            }}
+          >
+          {node.loadState === 'loading' ? (
+            <Loader2 size={12} className="shrink-0 animate-spin text-fg-subtle" />
+          ) : canExpand ? (
+            isOpen ? (
+              <ChevronDown size={12} className="shrink-0 text-fg-subtle" />
+            ) : (
+              <ChevronRight size={12} className="shrink-0 text-fg-subtle" />
+            )
+          ) : (
+            <span className="w-3 shrink-0" />
+          )}
+
+          {node.kind === 'connection' && <Server size={13} className="shrink-0 text-accent" />}
+          {node.kind === 'database' && <Database size={13} className="shrink-0 text-success/80" />}
+          {node.kind === 'category' && <Folder size={13} className="shrink-0 text-warning/80" />}
+          {node.kind === 'object' &&
+            (node.id.includes('/cat/view') ? (
+              <Eye size={13} className="shrink-0 text-fg-muted" />
+            ) : (
+              <Table2 size={13} className="shrink-0 text-fg-muted" />
+            ))}
+
+          <span className="truncate text-fg">{node.label}</span>
+          {node.meta && (
+            <span className="ml-auto shrink-0 text-2xs text-fg-subtle">{node.meta}</span>
+          )}
+          </div>
+        )}
+
+        {node.loadState === 'error' && isOpen && (
+          <div
+            className="flex items-start gap-1 py-1 pr-2 text-2xs text-danger"
+            style={{ paddingLeft: 8 + (depth + 1) * 14 }}
+          >
+            <AlertCircle size={11} className="mt-0.5 shrink-0" />
+            <span className="selectable">{node.errorText}</span>
+          </div>
+        )}
+
+        {isOpen && node.children?.map((c) => renderNode(c, depth + 1))}
+      </div>
+    );
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2">
+        <span className="text-xs font-medium text-fg-muted">连接</span>
+        <div className="ml-auto flex items-center gap-0.5">
+          <Button variant="ghost" size="icon" title="新建连接" onClick={() => setShowNew(true)}>
+            <Plus size={14} />
+          </Button>
+          <Button variant="ghost" size="icon" title="刷新" onClick={() => void reload()} disabled={loading}>
+            <RefreshCw size={13} className={loading ? 'animate-spin' : undefined} />
+          </Button>
+        </div>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto py-1">
+        {stale && (
+          <button
+            className="mx-2 mb-1 flex w-[calc(100%-16px)] items-center gap-1.5 rounded border border-warning/40 bg-warning/10 px-2 py-1.5 text-2xs text-warning hover:bg-warning/15"
+            onClick={() => {
+              setStale(false);
+              void reload();
+            }}
+          >
+            <AlertTriangle size={11} /> 结构已变更，点击刷新连接树
+          </button>
+        )}
+        {loading && connections.length === 0 ? (
+          <div className="flex items-center justify-center py-8 text-fg-subtle">
+            <Loader2 size={16} className="animate-spin" />
+          </div>
+        ) : error ? (
+          <div className="px-3 py-2 text-xs text-danger">{error}</div>
+        ) : connections.length === 0 ? (
+          <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
+            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-surface-2">
+              <KeyRound size={18} className="text-fg-subtle" />
+            </div>
+            <div>
+              <p className="text-xs font-medium text-fg">还没有连接</p>
+              <p className="mt-1 text-2xs leading-relaxed text-fg-subtle">
+                新建连接后即可在左侧浏览数据库对象
+              </p>
+            </div>
+            <Button size="sm" onClick={() => setShowNew(true)}>
+              <Plus size={13} /> 新建连接
+            </Button>
+          </div>
+        ) : (
+          roots.map((n) => renderNode(n, 0))
+        )}
+      </div>
+
+      {selected && (
+        <div className="flex shrink-0 items-center gap-1 border-t border-border px-2 py-1.5">
+          {findNode(roots, selected)?.kind === 'object' && (
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 text-2xs"
+                onClick={() => {
+                  const node = findNode(roots, selected);
+                  if (node) openDesignerTab(node);
+                }}
+              >
+                设计表
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 text-2xs"
+                onClick={() => {
+                  const node = findNode(roots, selected);
+                  if (node) openTableTab(node);
+                }}
+              >
+                打开数据
+              </Button>
+            </>
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-6 text-2xs"
+            onClick={() => {
+              const node = findNode(roots, selected);
+              if (node) refreshNode(node);
+            }}
+          >
+            <RefreshCw size={11} /> 刷新节点
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-auto h-6 text-2xs text-danger"
+            onClick={() => {
+              const node = findNode(roots, selected);
+              if (node?.connId) void removeConn(node.connId);
+            }}
+          >
+            <Trash2 size={11} /> 删除连接
+          </Button>
+        </div>
+      )}
+
+      <NewConnectionDialog
+        open={showNew}
+        onClose={() => setShowNew(false)}
+        onSaved={() => {
+          setShowNew(false);
+          void reload();
+        }}
+      />
+      <NewConnectionDialog
+        open={!!editingConn}
+        editing={editingConn ?? undefined}
+        onClose={() => setEditingConn(null)}
+        onSaved={() => {
+          setEditingConn(null);
+          void reload();
+        }}
+      />
+    </div>
+  );
+}
+
+/** 不可变更新指定 id 的节点 */
+function updateNode(
+  nodes: TreeNode[],
+  id: string,
+  fn: (n: TreeNode) => TreeNode
+): TreeNode[] {
+  return nodes.map((n) => {
+    if (n.id === id) return fn(n);
+    if (n.children && n.children.length > 0) {
+      const next = updateNode(n.children, id, fn);
+      return next === n.children ? n : { ...n, children: next };
+    }
+    return n;
+  });
+}
+
+function findNode(nodes: TreeNode[], id: string): TreeNode | null {
+  for (const n of nodes) {
+    if (n.id === id) return n;
+    if (n.children) {
+      const hit = findNode(n.children, id);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}

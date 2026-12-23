@@ -1,0 +1,357 @@
+/**
+ * 表结构 DDL 生成（spec §13）
+ *
+ * 比较原结构与新结构 → 生成方言特定的 ALTER/CREATE 语句，并标注危险操作：
+ *   - 删列 / 缩小类型 / 加非空无默认值列 / 删主键 → danger，需二次确认
+ */
+import type { TableRef } from './changes.ts';
+import type { Dialect } from './changes.ts';
+import { qMssqlName, qMysqlName } from './quote.ts';
+
+export type { Dialect };
+
+export interface ColumnDef {
+  name: string;
+  /** 基类型名：nvarchar / decimal / int … */
+  type: string;
+  length?: number | 'max';
+  precision?: number;
+  scale?: number;
+  nullable: boolean;
+  defaultValue?: string | null;
+  autoIncrement?: boolean;
+  comment?: string;
+  /** UI 改名时记录来源，用于生成 RENAME 而非 DROP+ADD */
+  renamedFrom?: string;
+}
+
+export interface TableDef {
+  columns: ColumnDef[];
+  primaryKey: string[];
+  comment?: string;
+}
+
+export type DdlOp =
+  | { kind: 'addColumn'; column: ColumnDef }
+  | { kind: 'dropColumn'; name: string; before: ColumnDef }
+  | { kind: 'alterColumn'; before: ColumnDef; after: ColumnDef }
+  | { kind: 'renameColumn'; from: string; to: string }
+  | { kind: 'setPrimaryKey'; before: string[]; after: string[] };
+
+export interface DdlStatement {
+  sql: string;
+  label: string;
+  /** 非空 = 危险操作，需二次确认 */
+  danger?: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* 类型目录（按方言）                                                    */
+/* ------------------------------------------------------------------ */
+
+export interface TypeEntry {
+  /** 基类型名 */
+  name: string;
+  /** 需要长度（varchar 等） */
+  hasLength?: boolean;
+  /** 需要 precision/scale（decimal） */
+  hasPrecision?: boolean;
+  /** 是否支持自增 */
+  canIdentity?: boolean;
+  group: 'int' | 'decimal' | 'string' | 'date' | 'binary' | 'other';
+}
+
+export const MSSQL_TYPES: TypeEntry[] = [
+  { name: 'int', group: 'int', canIdentity: true },
+  { name: 'bigint', group: 'int', canIdentity: true },
+  { name: 'smallint', group: 'int' },
+  { name: 'tinyint', group: 'int' },
+  { name: 'bit', group: 'int' },
+  { name: 'decimal', group: 'decimal', hasPrecision: true },
+  { name: 'numeric', group: 'decimal', hasPrecision: true },
+  { name: 'money', group: 'decimal' },
+  { name: 'float', group: 'decimal' },
+  { name: 'real', group: 'decimal' },
+  { name: 'date', group: 'date' },
+  { name: 'time', group: 'date' },
+  { name: 'datetime', group: 'date' },
+  { name: 'datetime2', group: 'date' },
+  { name: 'smalldatetime', group: 'date' },
+  { name: 'datetimeoffset', group: 'date' },
+  { name: 'char', group: 'string', hasLength: true },
+  { name: 'varchar', group: 'string', hasLength: true },
+  { name: 'nchar', group: 'string', hasLength: true },
+  { name: 'nvarchar', group: 'string', hasLength: true },
+  { name: 'text', group: 'string' },
+  { name: 'ntext', group: 'string' },
+  { name: 'binary', group: 'binary', hasLength: true },
+  { name: 'varbinary', group: 'binary', hasLength: true },
+  { name: 'image', group: 'binary' },
+  { name: 'uniqueidentifier', group: 'other' },
+  { name: 'xml', group: 'other' },
+];
+
+export const MYSQL_TYPES: TypeEntry[] = [
+  { name: 'int', group: 'int', canIdentity: true },
+  { name: 'bigint', group: 'int', canIdentity: true },
+  { name: 'smallint', group: 'int' },
+  { name: 'tinyint', group: 'int' },
+  { name: 'bit', group: 'int' },
+  { name: 'decimal', group: 'decimal', hasPrecision: true },
+  { name: 'float', group: 'decimal' },
+  { name: 'double', group: 'decimal' },
+  { name: 'date', group: 'date' },
+  { name: 'datetime', group: 'date' },
+  { name: 'timestamp', group: 'date' },
+  { name: 'time', group: 'date' },
+  { name: 'year', group: 'date' },
+  { name: 'char', group: 'string', hasLength: true },
+  { name: 'varchar', group: 'string', hasLength: true },
+  { name: 'tinytext', group: 'string' },
+  { name: 'text', group: 'string' },
+  { name: 'mediumtext', group: 'string' },
+  { name: 'longtext', group: 'string' },
+  { name: 'binary', group: 'binary', hasLength: true },
+  { name: 'varbinary', group: 'binary', hasLength: true },
+  { name: 'blob', group: 'binary' },
+  { name: 'json', group: 'other' },
+  { name: 'enum', group: 'other' },
+];
+
+export function typeCatalog(d: Dialect): TypeEntry[] {
+  return d === 'mssql' ? MSSQL_TYPES : MYSQL_TYPES;
+}
+
+/* ------------------------------------------------------------------ */
+/* 类型格式化                                                           */
+/* ------------------------------------------------------------------ */
+
+export function formatType(d: Dialect, c: ColumnDef): string {
+  const entry = typeCatalog(d).find((t) => t.name === c.type.toLowerCase());
+  const t = c.type.toLowerCase();
+  if (entry?.hasPrecision && c.precision != null) {
+    return `${t}(${c.precision},${c.scale ?? 0})`;
+  }
+  if (entry?.hasLength) {
+    const len = c.length === 'max' ? (d === 'mssql' ? 'max' : '16777215') : String(c.precision ?? c.length ?? 255);
+    return `${t}(${len})`;
+  }
+  return t;
+}
+
+/** 判断类型是否「缩小」了（危险） */
+export function isShrink(before: ColumnDef, after: ColumnDef): boolean {
+  const b = before.type.toLowerCase();
+  const a = after.type.toLowerCase();
+  if (b !== a) {
+    const rank: Record<string, number> = {
+      tinyint: 1, smallint: 2, int: 3, bigint: 4,
+      real: 5, float: 6,
+      date: 7, smalldatetime: 8, datetime: 9, datetime2: 10, datetimeoffset: 11,
+    };
+    if (rank[b] && rank[a] && rank[a] < rank[b]) return true;
+  }
+  // 长度/精度变小
+  const bl = typeof before.length === 'number' ? before.length : before.length === 'max' ? Number.MAX_SAFE_INTEGER : 0;
+  const al = typeof after.length === 'number' ? after.length : after.length === 'max' ? Number.MAX_SAFE_INTEGER : 0;
+  if (bl > 0 && al > 0 && al < bl) return true;
+  const bp = before.precision ?? 0;
+  const ap = after.precision ?? 0;
+  if (bp > 0 && ap > 0 && ap < bp) return true;
+  return false;
+}
+
+/* ------------------------------------------------------------------ */
+/* diff                                                                */
+/* ------------------------------------------------------------------ */
+
+export function diffTable(before: TableDef, after: TableDef): DdlOp[] {
+  const ops: DdlOp[] = [];
+  const beforeMap = new Map(before.columns.map((c) => [c.name, c]));
+  const afterNames = new Set(after.columns.map((c) => c.name));
+
+  // 改名（UI 标记了 renamedFrom）
+  for (const c of after.columns) {
+    if (c.renamedFrom && c.renamedFrom !== c.name && beforeMap.has(c.renamedFrom)) {
+      ops.push({ kind: 'renameColumn', from: c.renamedFrom, to: c.name });
+    }
+  }
+
+  // 删除
+  for (const c of before.columns) {
+    const stillThere = afterNames.has(c.name) || after.columns.some((x) => x.renamedFrom === c.name);
+    if (!stillThere) ops.push({ kind: 'dropColumn', name: c.name, before: c });
+  }
+
+  // 新增 / 修改
+  for (const c of after.columns) {
+    const origin = c.renamedFrom ? beforeMap.get(c.renamedFrom) : beforeMap.get(c.name);
+    if (!origin) {
+      ops.push({ kind: 'addColumn', column: c });
+    } else if (isModified(origin, c)) {
+      ops.push({ kind: 'alterColumn', before: origin, after: c });
+    }
+  }
+
+  // 主键
+  const pkBefore = [...before.primaryKey].sort().join(',');
+  const pkAfter = [...after.primaryKey].sort().join(',');
+  if (pkBefore !== pkAfter) {
+    ops.push({ kind: 'setPrimaryKey', before: before.primaryKey, after: after.primaryKey });
+  }
+
+  return ops;
+}
+
+function isModified(a: ColumnDef, b: ColumnDef): boolean {
+  return (
+    a.type.toLowerCase() !== b.type.toLowerCase() ||
+    a.length !== b.length ||
+    a.precision !== b.precision ||
+    a.scale !== b.scale ||
+    a.nullable !== b.nullable ||
+    (a.defaultValue ?? '') !== (b.defaultValue ?? '') ||
+    !!a.autoIncrement !== !!b.autoIncrement
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 生成 DDL                                                            */
+/* ------------------------------------------------------------------ */
+
+function q(d: Dialect, name: string): string {
+  return d === 'mssql' ? qMssqlName(name) : qMysqlName(name);
+}
+
+function qualify(d: Dialect, t: TableRef): string {
+  if (d === 'mssql') {
+    return `${q(d, t.database)}.${q(d, t.schema ?? 'dbo')}.${q(d, t.table)}`;
+  }
+  return `${q(d, t.database)}.${q(d, t.table)}`;
+}
+
+function colSpec(d: Dialect, c: ColumnDef): string {
+  const parts = [formatType(d, c)];
+  if (c.autoIncrement) {
+    parts.push(d === 'mssql' ? 'IDENTITY(1,1)' : 'AUTO_INCREMENT');
+  }
+  parts.push(c.nullable ? 'NULL' : 'NOT NULL');
+  if (c.defaultValue != null && c.defaultValue !== '' && !c.autoIncrement) {
+    parts.push(`DEFAULT ${c.defaultValue}`);
+  }
+  return parts.join(' ');
+}
+
+/** 评估危险等级：返回说明文字表示危险 */
+export function assessRisk(op: DdlOp): string | null {
+  switch (op.kind) {
+    case 'dropColumn':
+      return `将删除列「${op.name}」及其全部数据，不可撤销`;
+    case 'alterColumn': {
+      if (isShrink(op.before, op.after)) {
+        return `列「${op.after.name}」类型被缩小，可能导致数据截断或转换失败`;
+      }
+      if (!op.after.nullable && op.before.nullable && !op.after.defaultValue && !op.after.autoIncrement) {
+        return `列「${op.after.name}」改为非空但未设默认值，已有行若含 NULL 将失败`;
+      }
+      return null;
+    }
+    case 'setPrimaryKey':
+      if (op.before.length > 0 && op.after.length === 0) return '将移除主键，失去行唯一定位能力';
+      return null;
+    default:
+      return null;
+  }
+}
+
+export function generateDdl(ops: DdlOp[], d: Dialect, ref: TableRef): DdlStatement[] {
+  const target = qualify(d, ref);
+  const out: DdlStatement[] = [];
+
+  for (const op of ops) {
+    const danger = assessRisk(op);
+    switch (op.kind) {
+      case 'addColumn':
+        out.push({
+          sql:
+            d === 'mssql'
+              ? `ALTER TABLE ${target} ADD ${q(d, op.column.name)} ${colSpec(d, op.column)};`
+              : `ALTER TABLE ${target} ADD COLUMN ${q(d, op.column.name)} ${colSpec(d, op.column)};`,
+          label: `新增列 ${op.column.name}（${formatType(d, op.column)}）`,
+        });
+        break;
+      case 'dropColumn':
+        out.push({
+          sql:
+            d === 'mssql'
+              ? `ALTER TABLE ${target} DROP COLUMN ${q(d, op.name)};`
+              : `ALTER TABLE ${target} DROP COLUMN ${q(d, op.name)};`,
+          label: `删除列 ${op.name}`,
+          danger: danger ?? undefined,
+        });
+        break;
+      case 'alterColumn':
+        out.push({
+          sql:
+            d === 'mssql'
+              ? `ALTER TABLE ${target} ALTER COLUMN ${q(d, op.after.name)} ${colSpec(d, op.after)};`
+              : `ALTER TABLE ${target} MODIFY COLUMN ${q(d, op.after.name)} ${colSpec(d, op.after)};`,
+          label: `修改列 ${op.after.name}（${formatType(d, op.before)} → ${formatType(d, op.after)}）`,
+          danger: danger ?? undefined,
+        });
+        break;
+      case 'renameColumn':
+        out.push({
+          sql:
+            d === 'mssql'
+              ? `EXEC sp_rename N'${ref.schema ?? 'dbo'}.${ref.table}.${op.from}', N'${op.to}', 'COLUMN';`
+              : `ALTER TABLE ${target} CHANGE COLUMN ${q(d, op.from)} ${q(d, op.to)} ${colSpec(d, { name: op.to, type: 'varchar', length: 255, nullable: true })};`,
+          label: `重命名列 ${op.from} → ${op.to}`,
+          danger: d === 'mysql' ? 'MySQL 的 CHANGE COLUMN 需重述完整类型，请核对生成的语句' : undefined,
+        });
+        break;
+      case 'setPrimaryKey': {
+        const pkName = `PK_${ref.table}`;
+        if (op.before.length > 0) {
+          out.push({
+            sql:
+              d === 'mssql'
+                ? `ALTER TABLE ${target} DROP CONSTRAINT [${pkName}];`
+                : `ALTER TABLE ${target} DROP PRIMARY KEY;`,
+            label: `移除主键（${op.before.join(', ') || '无'}）`,
+            danger: op.after.length === 0 ? (danger ?? undefined) : undefined,
+          });
+        }
+        if (op.after.length > 0) {
+          const cols = op.after.map((c) => q(d, c)).join(', ');
+          out.push({
+            sql:
+              d === 'mssql'
+                ? `ALTER TABLE ${target} ADD CONSTRAINT [${pkName}] PRIMARY KEY (${cols});`
+                : `ALTER TABLE ${target} ADD PRIMARY KEY (${cols});`,
+            label: `设置主键（${op.after.join(', ')}）`,
+          });
+        }
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** 建表 DDL */
+export function generateCreateTable(def: TableDef, d: Dialect, ref: TableRef): DdlStatement {
+  const cols = def.columns.map((c) => `  ${q(d, c.name)} ${colSpec(d, c)}`);
+  if (def.primaryKey.length > 0) {
+    cols.push(
+      d === 'mssql'
+        ? `  CONSTRAINT [PK_${ref.table}] PRIMARY KEY (${def.primaryKey.map((c) => q(d, c)).join(', ')})`
+        : `  PRIMARY KEY (${def.primaryKey.map((c) => q(d, c)).join(', ')})`
+    );
+  }
+  return {
+    sql: `CREATE TABLE ${qualify(d, ref)} (\n${cols.join(',\n')}\n);`,
+    label: `新建表 ${ref.table}`,
+    danger: def.columns.length === 0 ? '表至少需要一列' : undefined,
+  };
+}

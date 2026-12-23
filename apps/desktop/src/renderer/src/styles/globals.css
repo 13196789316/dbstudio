@@ -1,0 +1,107 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ------------------------------------------------------------------ */
+/* 主题变量（Tailwind 通过 rgb(var(--c-*) / <alpha>) 消费）              */
+/* ------------------------------------------------------------------ */
+
+:root {
+  --c-bg: 241 245 249;
+  --c-surface: 255 255 255;
+  --c-surface-2: 248 250 252;
+  --c-surface-3: 241 245 249;
+  --c-fg: 15 23 42;
+  --c-fg-muted: 71 85 105;
+  --c-fg-subtle: 148 163 184;
+  --c-border: 226 232 240;
+  --c-accent: 37 99 235;
+  --c-accent-soft: 59 130 246;
+  --c-success: 22 163 74;
+  --c-warning: 217 119 6;
+  --c-danger: 220 38 38;
+  --shadow-panel: 0 1px 3px 0 rgb(0 0 0 / 0.06), 0 1px 2px -1px rgb(0 0 0 / 0.06);
+}
+
+.dark {
+  --c-bg: 8 12 24;
+  --c-surface: 15 23 42;
+  --c-surface-2: 22 32 54;
+  --c-surface-3: 30 41 66;
+  --c-fg: 226 232 240;
+  --c-fg-muted: 148 163 184;
+  --c-fg-subtle: 100 116 139;
+  --c-border: 30 41 66;
+  --c-accent: 59 130 246;
+  --c-accent-soft: 96 165 250;
+  --c-success: 34 197 94;
+  --c-warning: 245 158 11;
+  --c-danger: 239 68 68;
+  --shadow-panel: 0 1px 0 0 rgb(255 255 255 / 0.03) inset, 0 8px 24px -8px rgb(0 0 0 / 0.5);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  @apply bg-bg text-fg font-sans antialiased;
+  font-size: 13px;
+  user-select: none;
+  cursor: default;
+}
+
+/* 文本输入区域允许选中 */
+input,
+textarea,
+[contenteditable='true'],
+.selectable {
+  user-select: text;
+  cursor: text;
+}
+
+/* 滚动条 */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgb(var(--c-fg-subtle) / 0.35);
+  border-radius: 6px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--c-fg-subtle) / 0.55);
+  background-clip: content-box;
+}
+
+/* 骨架屏 */
+.skeleton {
+  @apply animate-pulse rounded bg-surface-3;
+}
+
+/* 树形连接线 */
+.tree-row:hover {
+  @apply bg-surface-2;
+}
+.tree-row.active {
+  @apply bg-accent/10 text-accent;
+}
+
+/* 表单输入 */
+.input {
+  @apply h-8 w-full rounded-md border border-border bg-surface-2 px-2.5 text-xs text-fg outline-none transition-colors;
+}
+.input:focus {
+  @apply border-accent ring-2 ring-accent/20;
+}
+.input::placeholder {
+  @apply text-fg-subtle;
+}

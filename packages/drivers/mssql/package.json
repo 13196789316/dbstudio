@@ -1,0 +1,24 @@
+{
+  "name": "@dbstudio/driver-mssql",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@dbstudio/shared": "workspace:*",
+    "@dbstudio/driver-core": "workspace:*",
+    "@dbstudio/sql-intel": "workspace:*",
+    "tedious": "^18.6.1"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "@types/node": "^20.17.0"
+  }
+}

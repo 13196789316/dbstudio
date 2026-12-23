@@ -1,0 +1,8 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+  - 'packages/drivers/*'
+
+allowBuilds:
+  electron: true
+  esbuild: true

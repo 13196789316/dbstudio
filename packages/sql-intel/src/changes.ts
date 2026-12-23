@@ -1,0 +1,166 @@
+/**
+ * 表数据浏览 / 内联编辑的 SQL 生成（spec §12.3）
+ *
+ * - 精度规避：decimal(p>15) 列在表浏览路径 CONVERT 成字符串（spec §4.3）
+ * - 变更生成：INSERT / UPDATE / DELETE，UPDATE/DELETE 带乐观锁
+ *   （WHERE pk = ? AND 改动列的原值 = 原值），影响行数为 0 即冲突
+ */
+import type { ColumnInfo } from '@dbstudio/shared';
+
+export type Dialect = 'mssql' | 'mysql';
+
+export interface TableRef {
+  database: string;
+  /** T-SQL schema（MySQL 无此层，忽略） */
+  schema?: string;
+  table: string;
+}
+
+function qMssql(name: string): string {
+  return `[${name.replace(/]/g, ']]')}]`;
+}
+function qMysql(name: string): string {
+  return `\`${name.replace(/`/g, '``')}\``;
+}
+const q = (d: Dialect, name: string) => (d === 'mssql' ? qMssql(name) : qMysql(name));
+
+/** 三部分名：MSSQL [db].[schema].[table]；MySQL `db`.`table` */
+export function qualify(d: Dialect, t: TableRef): string {
+  if (d === 'mssql') {
+    return `${qMssql(t.database)}.${qMssql(t.schema ?? 'dbo')}.${qMssql(t.table)}`;
+  }
+  return `${qMysql(t.database)}.${qMysql(t.table)}`;
+}
+
+/** 精度风险列 → 字符串化表达式 */
+function selectExpr(d: Dialect, c: ColumnInfo): string {
+  const name = q(d, c.name);
+  const isRiskyDecimal =
+    (c.dataType === 'decimal' || c.dataType === 'numeric') && (c.precision ?? 0) > 15;
+  if (!isRiskyDecimal) return name;
+  return d === 'mssql'
+    ? `CONVERT(nvarchar(100), ${name}) AS ${name}`
+    : `CAST(${name} AS char(100)) AS ${name}`;
+}
+
+/**
+ * 表浏览 SELECT：列清单 + 精度规避 + 可选排序。
+ * 分页由 planMssqlPaging / planMysqlPaging 包裹（DbHost 层做）。
+ */
+export function buildTableSelect(
+  d: Dialect,
+  t: TableRef,
+  columns: ColumnInfo[],
+  orderBy?: string
+): string {
+  const cols = columns.map((c) => selectExpr(d, c)).join(', ');
+  const order = orderBy ?? (columns.find((c) => c.isPrimaryKey)?.name ?? columns[0]?.name);
+  const orderExpr = order ? `${q(d, order)} ASC` : '(SELECT NULL)';
+  return `SELECT ${cols} FROM ${qualify(d, t)} ORDER BY ${orderExpr}`;
+}
+
+/* ------------------------------------------------------------------ */
+/* 变更集                                                              */
+/* ------------------------------------------------------------------ */
+
+export interface RowChange {
+  type: 'insert' | 'update' | 'delete';
+  /** insert 时的新值 */
+  values?: Record<string, unknown>;
+  /** update/delete 的定位条件（主键） */
+  pk?: Record<string, unknown>;
+  /** update/delete 的整行原值（乐观锁 + 冲突检测） */
+  original?: Record<string, unknown>;
+  /** update 时被改动的列 */
+  changed?: string[];
+}
+
+export interface ChangeStatement {
+  sql: string;
+  /** 面向预览的一行说明 */
+  label: string;
+}
+
+function lit(v: unknown): string {
+  if (v === null || v === undefined) return 'NULL';
+  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : 'NULL';
+  if (typeof v === 'boolean') return v ? '1' : '0';
+  const s = String(v);
+  return `N'${s.replace(/'/g, "''")}'`;
+}
+
+function litMysql(v: unknown): string {
+  if (v === null || v === undefined) return 'NULL';
+  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : 'NULL';
+  if (typeof v === 'boolean') return v ? '1' : '0';
+  return `'${String(v).replace(/\\/g, '\\\\').replace(/'/g, "''")}'`;
+}
+
+/**
+ * 生成变更 SQL（含乐观锁）。
+ * 顺序：先 UPDATE / DELETE（带原值匹配），最后 INSERT（自增列依赖）。
+ */
+export function buildChangeSql(
+  d: Dialect,
+  t: TableRef,
+  changes: RowChange[]
+): ChangeStatement[] {
+  const l = d === 'mssql' ? lit : litMysql;
+  const target = qualify(d, t);
+  const out: ChangeStatement[] = [];
+
+  for (const ch of changes) {
+    if (ch.type === 'update' && ch.values && ch.pk && ch.original) {
+      const sets = (ch.changed ?? Object.keys(ch.values))
+        .map((k) => `${q(d, k)} = ${l(ch.values![k])}`)
+        .join(', ');
+      // 乐观锁：PK + 改动列的原值
+      const where: string[] = [];
+      for (const [k, v] of Object.entries(ch.pk)) {
+        where.push(`${q(d, k)} = ${l(v)}`);
+      }
+      for (const k of ch.changed ?? []) {
+        where.push(`${q(d, k)} = ${l(ch.original[k])}`);
+      }
+      out.push({
+        sql: `UPDATE ${target} SET ${sets} WHERE ${where.join(' AND ')};`,
+        label: `UPDATE ${t.table} · PK ${JSON.stringify(ch.pk)}`,
+      });
+    } else if (ch.type === 'delete' && ch.pk) {
+      const where: string[] = [];
+      for (const [k, v] of Object.entries(ch.pk)) {
+        where.push(`${q(d, k)} = ${l(v)}`);
+      }
+      out.push({
+        sql: `DELETE FROM ${target} WHERE ${where.join(' AND ')};`,
+        label: `DELETE ${t.table} · PK ${JSON.stringify(ch.pk)}`,
+      });
+    } else if (ch.type === 'insert' && ch.values) {
+      const keys = Object.keys(ch.values).filter((k) => ch.values![k] !== undefined);
+      const cols = keys.map((k) => q(d, k)).join(', ');
+      const vals = keys.map((k) => l(ch.values![k])).join(', ');
+      out.push({
+        sql: `INSERT INTO ${target} (${cols}) VALUES (${vals});`,
+        label: `INSERT ${t.table}`,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * 事务包装（spec §9.4）
+ * - MSSQL：SET XACT_ABORT ON + BEGIN/COMMIT，出错自动回滚并中止批
+ * - MySQL：逐句执行，出错 ROLLBACK（由驱动的 executeTransaction 处理）
+ */
+export function wrapTransaction(d: Dialect, statements: string[]): string {
+  if (d === 'mssql') {
+    return [
+      'SET XACT_ABORT ON;',
+      'BEGIN TRANSACTION;',
+      ...statements,
+      'COMMIT TRANSACTION;',
+    ].join('\n');
+  }
+  return ['START TRANSACTION;', ...statements, 'COMMIT;'].join('\n');
+}

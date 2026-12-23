@@ -1,0 +1,101 @@
+import { useCallback, useEffect, useState } from 'react';
+import { useTheme } from '@/stores/theme';
+import { TitleBar } from './layout/TitleBar';
+import { StatusBar } from './layout/StatusBar';
+import { ConnectionTree } from '@/features/explorer/ConnectionTree';
+import { EditorWorkspace } from '@/features/editor/EditorWorkspace';
+import { CommandPalette } from '@/features/palette/CommandPalette';
+import { ShortcutsDialog } from '@/features/palette/ShortcutsDialog';
+import { useWorkspace } from '@/stores/workspace';
+
+export function App() {
+  const initTheme = useTheme((s) => s.init);
+  const { sidebarWidth, setSidebarWidth, openTab } = useWorkspace();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [sidebarVisible, setSidebarVisible] = useState(true);
+
+  useEffect(() => {
+    void initTheme();
+  }, [initTheme]);
+
+  // 全局快捷键
+  const onGlobalKey = useCallback(
+    (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen(true);
+      } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        openTab({
+          title: `查询 ${useWorkspace.getState().tabs.length + 1}`,
+          kind: 'query',
+          sql: 'SELECT 1;\n',
+        });
+      } else if (mod && e.key === '/') {
+        e.preventDefault();
+        setShortcutsOpen(true);
+      } else if (mod && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        setSidebarVisible((v) => !v);
+      } else if (mod && e.key.toLowerCase() === 'w') {
+        e.preventDefault();
+        const st = useWorkspace.getState();
+        if (st.activeTabId) st.closeTab(st.activeTabId);
+      } else if (e.key === 'Escape') {
+        setPaletteOpen(false);
+        setShortcutsOpen(false);
+      }
+    },
+    [openTab]
+  );
+
+  useEffect(() => {
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, [onGlobalKey]);
+
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-bg">
+      <TitleBar onOpenPalette={() => setPaletteOpen(true)} />
+      <div className="flex min-h-0 flex-1">
+        {/* 侧栏：连接树 */}
+        {sidebarVisible && (
+          <div
+            className="relative flex shrink-0 flex-col border-r border-border bg-surface"
+            style={{ width: sidebarWidth }}
+          >
+            <ConnectionTree />
+            {/* 拖拽调整宽度 */}
+            <div
+              className="absolute right-0 top-0 h-full w-1 cursor-col-resize hover:bg-accent/40"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                const startX = e.clientX;
+                const startW = sidebarWidth;
+                const onMove = (ev: MouseEvent) => setSidebarWidth(startW + ev.clientX - startX);
+                const onUp = () => {
+                  window.removeEventListener('mousemove', onMove);
+                  window.removeEventListener('mouseup', onUp);
+                };
+                window.addEventListener('mousemove', onMove);
+                window.addEventListener('mouseup', onUp);
+              }}
+            />
+          </div>
+        )}
+        {/* 主区：Tab + 编辑器 + 结果 */}
+        <EditorWorkspace />
+      </div>
+      <StatusBar />
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onShowShortcuts={() => setShortcutsOpen(true)}
+      />
+      <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+    </div>
+  );
+}

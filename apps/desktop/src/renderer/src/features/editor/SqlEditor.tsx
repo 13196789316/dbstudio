@@ -1,0 +1,265 @@
+import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import { EditorState, Compartment } from '@codemirror/state';
+import {
+  EditorView,
+  keymap,
+  lineNumbers,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  drawSelection,
+} from '@codemirror/view';
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import {
+  autocompletion,
+  completionKeymap,
+  closeBrackets,
+  closeBracketsKeymap,
+} from '@codemirror/autocomplete';
+import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
+import {
+  sql,
+  MySQL,
+  StandardSQL,
+  type SQLDialect,
+} from '@codemirror/lang-sql';
+import { format as formatSql } from 'sql-formatter';
+import { resolveExecutable } from './statements';
+
+export interface EditorCatalog {
+  /** schema/table → 列 */
+  tables: Record<string, string[]>;
+  defaultSchema?: string;
+}
+
+export interface SqlEditorProps {
+  value: string;
+  onChange: (v: string) => void;
+  dialect: 'mysql' | 'mssql';
+  catalog?: EditorCatalog;
+  /** ⌘⏎：执行选中或当前语句 */
+  onExecute?: (text: string, kind: 'selection' | 'statement' | 'all') => void;
+  /** ⌘E：预估执行计划 */
+  onExplain?: () => void;
+  /** 出错行列高亮 */
+  errorLine?: number | null;
+}
+
+const baseTheme = EditorView.theme({
+  '&': { height: '100%', fontSize: '12.5px' },
+  '.cm-scroller': {
+    fontFamily: 'var(--font-mono, ui-monospace, Menlo, monospace)',
+    lineHeight: '1.6',
+  },
+  '.cm-content': {
+    color: 'rgb(var(--c-fg))',
+    caretColor: 'rgb(var(--c-accent))',
+    padding: '8px 0',
+  },
+  '.cm-gutters': {
+    backgroundColor: 'rgb(var(--c-surface))',
+    color: 'rgb(var(--c-fg-subtle))',
+    borderRight: '1px solid rgb(var(--c-border))',
+  },
+  '.cm-activeLine': { backgroundColor: 'rgb(var(--c-surface-2) / 0.6)' },
+  '.cm-activeLineGutter': { backgroundColor: 'rgb(var(--c-surface-2))' },
+  '&.cm-focused': { outline: 'none' },
+  '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': {
+    backgroundColor: 'rgb(var(--c-accent) / 0.22)',
+  },
+  '.cm-cursor': { borderLeftColor: 'rgb(var(--c-accent))' },
+  '.cm-tooltip': {
+    backgroundColor: 'rgb(var(--c-surface))',
+    border: '1px solid rgb(var(--c-border))',
+    borderRadius: '6px',
+    boxShadow: '0 8px 24px -8px rgb(0 0 0 / 0.4)',
+  },
+  '.cm-tooltip-autocomplete ul li[aria-selected]': {
+    backgroundColor: 'rgb(var(--c-accent) / 0.18)',
+    color: 'rgb(var(--c-fg))',
+  },
+  '.cm-completionLabel': { color: 'rgb(var(--c-fg))' },
+  '.cm-completionDetail': { color: 'rgb(var(--c-fg-subtle))', fontStyle: 'normal' },
+});
+
+export interface SqlEditorHandle {
+  format: () => void;
+  selectAll: () => void;
+  getSelection: () => string;
+  focus: () => void;
+}
+
+export const SqlEditor = forwardRef<SqlEditorHandle, SqlEditorProps>(function SqlEditor(
+  { value, onChange, dialect, catalog, onExecute, onExplain, errorLine },
+  ref
+) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const onChangeRef = useRef(onChange);
+  const onExecuteRef = useRef(onExecute);
+  const onExplainRef = useRef(onExplain);
+  const dialectRef = useRef(dialect);
+  const langComp = useRef(new Compartment());
+
+  onChangeRef.current = onChange;
+  onExecuteRef.current = onExecute;
+  onExplainRef.current = onExplain;
+  dialectRef.current = dialect;
+
+  useImperativeHandle(ref, () => ({
+    format: () => {
+      const view = viewRef.current;
+      if (!view) return;
+      try {
+        const formatted = formatSql(view.state.doc.toString(), {
+          language: dialectRef.current === 'mysql' ? 'mysql' : 'tsql',
+          keywordCase: 'upper',
+          linesBetweenQueries: 1,
+        });
+        view.dispatch({
+          changes: { from: 0, to: view.state.doc.length, insert: formatted },
+        });
+      } catch {
+        /* 语法不完整时静默 */
+      }
+    },
+    selectAll: () => {
+      const view = viewRef.current;
+      if (!view) return;
+      view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
+      view.focus();
+    },
+    getSelection: () => {
+      const view = viewRef.current;
+      if (!view) return '';
+      const { from, to } = view.state.selection.main;
+      return view.state.sliceDoc(from, to);
+    },
+    focus: () => viewRef.current?.focus(),
+  }));
+
+  // 首次创建
+  useEffect(() => {
+    if (!hostRef.current) return;
+
+    const state = EditorState.create({
+      doc: value,
+      extensions: [
+        lineNumbers(),
+        highlightActiveLine(),
+        highlightActiveLineGutter(),
+        drawSelection(),
+        history(),
+        closeBrackets(),
+        autocompletion({ activateOnTyping: true }),
+        highlightSelectionMatches(),
+        keymap.of([
+          {
+            key: 'Mod-Enter',
+            run: (view) => {
+              const { from, to } = view.state.selection.main;
+              const text = view.state.doc.toString();
+              const ex = resolveExecutable(text, from, to);
+              onExecuteRef.current?.(ex.text, ex.kind);
+              return true;
+            },
+          },
+          {
+            key: 'Mod-Shift-Enter',
+            run: (view) => {
+              onExecuteRef.current?.(view.state.doc.toString(), 'all');
+              return true;
+            },
+          },
+          {
+            key: 'Mod-e',
+            run: () => {
+              onExplainRef.current?.();
+              return true;
+            },
+          },
+          {
+            key: 'Mod-Shift-f',
+            run: (view) => {
+              try {
+                const formatted = formatSql(view.state.doc.toString(), {
+                  language: dialect === 'mysql' ? 'mysql' : 'tsql',
+                  keywordCase: 'upper',
+                  linesBetweenQueries: 1,
+                });
+                view.dispatch({
+                  changes: {
+                    from: 0,
+                    to: view.state.doc.length,
+                    insert: formatted,
+                  },
+                });
+              } catch {
+                /* 格式化失败（语法不完整）时静默 */
+              }
+              return true;
+            },
+          },
+          ...closeBracketsKeymap,
+          ...defaultKeymap,
+          ...historyKeymap,
+          ...completionKeymap,
+          ...searchKeymap,
+          indentWithTab,
+        ]),
+        langComp.current.of(makeLang(dialect, catalog)),
+        baseTheme,
+        EditorView.updateListener.of((u) => {
+          if (u.docChanged) onChangeRef.current(u.state.doc.toString());
+        }),
+      ],
+    });
+
+    const view = new EditorView({ state, parent: hostRef.current });
+    viewRef.current = view;
+    return () => view.destroy();
+    // 仅首次创建；后续更新走 dispatch
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 方言 / 补全目录变化 → 重配语言
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: langComp.current.reconfigure(makeLang(dialect, catalog)),
+    });
+  }, [dialect, catalog]);
+
+  // 外部 value 变化（切换 Tab）→ 同步文档
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const current = view.state.doc.toString();
+    if (current !== value) {
+      view.dispatch({ changes: { from: 0, to: current.length, insert: value } });
+    }
+  }, [value]);
+
+  // 错误行高亮
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !errorLine) return;
+    const line = view.state.doc.line(Math.min(errorLine, view.state.doc.lines));
+    view.dispatch({
+      selection: { anchor: line.from },
+      effects: EditorView.scrollIntoView(line.from, { y: 'center' }),
+    });
+  }, [errorLine]);
+
+  return <div ref={hostRef} className="h-full min-h-0 overflow-hidden bg-surface" />;
+});
+
+function makeLang(dialect: 'mysql' | 'mssql', catalog?: EditorCatalog) {
+  const d: SQLDialect = dialect === 'mysql' ? MySQL : StandardSQL;
+  return sql({
+    dialect: d,
+    schema: catalog?.tables,
+    defaultSchema: catalog?.defaultSchema,
+    upperCaseKeywords: true,
+  });
+}

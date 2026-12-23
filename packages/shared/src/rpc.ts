@@ -1,0 +1,361 @@
+import { z } from 'zod';
+import type { AppError } from './errors.ts';
+import type {
+  ConnConfig,
+  ConnConfigWithSecret,
+  ServerInfo,
+  DatabaseInfo,
+  DbObject,
+  TableDetail,
+} from './datasource.ts';
+import { ConnConfigSchema } from './datasource.ts';
+import type { ExecResult, QueryRequest, RowBatch, ResultSetMeta, ExecSummary } from './resultset.ts';
+
+/* ------------------------------------------------------------------ */
+/* 请求 / 响应信封                                                     */
+/* ------------------------------------------------------------------ */
+
+export interface RpcRequest {
+  id: string;
+  method: string;
+  params: unknown;
+  timeoutMs?: number;
+}
+
+export type RpcResponse =
+  | { id: string; ok: true; result: unknown }
+  | { id: string; ok: false; error: AppError };
+
+export type StreamEvent =
+  | { streamId: string; type: 'meta'; meta: ResultSetMeta }
+  | { streamId: string; type: 'chunk'; rows: RowBatch }
+  | { streamId: string; type: 'progress'; loaded: number; done?: number }
+  | { streamId: string; type: 'end'; summary: ExecSummary }
+  | { streamId: string; type: 'error'; error: AppError };
+
+/* ------------------------------------------------------------------ */
+/* 方法契约：参数 → 结果                                                */
+/* ------------------------------------------------------------------ */
+
+export interface SysPingResult {
+  pong: number;
+  mainPid: number;
+  dbhostPid: number | null;
+  dbhostAlive: boolean;
+}
+
+export interface SysInfoResult {
+  appVersion: string;
+  electron: string;
+  node: string;
+  platform: string;
+  arch: string;
+}
+
+export interface SysEchoResult {
+  text: string;
+  pid: number;
+  at: number;
+  /** 标识回执来自 DbHost 子进程，用于验证四进程链路 */
+  from: 'dbhost';
+}
+
+export interface QueryStreamResult {
+  streamId: string;
+}
+
+export interface RpcContract {
+  /* 系统 / 健康检查 */
+  'sys.ping': { params: undefined; result: SysPingResult };
+  'sys.info': { params: undefined; result: SysInfoResult };
+  'sys.echo': { params: { text: string }; result: SysEchoResult };
+
+  /* 连接管理 */
+  'conn.list': { params: undefined; result: ConnConfig[] };
+  'conn.save': { params: ConnConfig & { password?: string }; result: ConnConfig };
+  'conn.remove': { params: { id: string }; result: undefined };
+  'conn.test': { params: ConnConfig & { password?: string }; result: ServerInfo };
+
+  /* 元数据 */
+  'meta.databases': { params: { connId: string }; result: DatabaseInfo[] };
+  'meta.objects': {
+    params: {
+      connId: string;
+      /** MySQL = 库名；MSSQL = 库名（内部展开 schema） */
+      schema: string;
+      kind?: string;
+    };
+    result: DbObject[];
+  };
+  'meta.tableDetail': {
+    params: {
+      connId: string;
+      /** 同 meta.objects 的 schema 语义 */
+      schema: string;
+      /** MSSQL 可传 `schema.table`（如 dbo.users） */
+      table: string;
+    };
+    result: TableDetail;
+  };
+
+  /* 查询 */
+  'db.query': { params: { connId: string; req: QueryRequest }; result: QueryStreamResult };
+  'db.execute': {
+    params: { connId: string; sql: string; params?: unknown[] };
+    result: ExecResult;
+  };
+  'db.cancel': { params: { streamId: string }; result: undefined };
+
+  /* 执行计划（预估，不执行查询） */
+  'db.explain': {
+    params: { connId: string; sql: string; database?: string };
+    result: {
+      nodes: import('./resultset.ts').PlanNode[];
+      dialect: 'mssql' | 'mysql';
+      durationMs: number;
+    };
+  };
+
+  /* 导出：DbHost 流式写文件，进度走 StreamEvent */
+  'export.start': {
+    params: {
+      connId: string;
+      sql: string;
+      format: 'csv' | 'json' | 'sql';
+      path: string;
+      options?: {
+        delimiter?: string;
+        includeHeader?: boolean;
+        includeCreateTable?: boolean;
+      };
+    };
+    result: QueryStreamResult;
+  };
+  'export.cancel': { params: { streamId: string }; result: undefined };
+
+  /* 系统对话框 */
+  'app.pickSavePath': {
+    params: { title: string; defaultName: string; filters: { name: string; extensions: string[] }[] };
+    result: { path: string | null };
+  };
+
+  /* 表数据浏览与编辑 */
+  'table.fetchRows': {
+    params: {
+      connId: string;
+      table: { database: string; schema?: string; table: string };
+      page: number;
+      pageSize: number;
+    };
+    result: {
+      meta: ResultSetMeta;
+      batch: RowBatch;
+      columns: import('./datasource.ts').ColumnInfo[];
+      /** 实际执行的 SQL（分页改写后），供调试/预览 */
+      sql: string;
+    };
+  };
+  'table.applyChanges': {
+    params: {
+      connId: string;
+      table: { database: string; schema?: string; table: string };
+      changes: unknown[];
+      /** 只生成 SQL 不执行（预览） */
+      dryRun?: boolean;
+    };
+    result: {
+      statements: { sql: string; label: string }[];
+      /** dryRun 时为 null */
+      counts: number[] | null;
+    };
+  };
+
+  /* 表设计器 */
+  'table.getDef': {
+    params: { connId: string; table: { database: string; schema?: string; table: string } };
+    result: { def: Record<string, unknown>; dialect: 'mssql' | 'mysql' };
+  };
+  'table.applyDdl': {
+    params: {
+      connId: string;
+      table: { database: string; schema?: string; table: string };
+      before: Record<string, unknown>;
+      after: Record<string, unknown>;
+      dryRun?: boolean;
+    };
+    result: { statements: { sql: string; label: string; danger?: string }[]; ok: boolean };
+  };
+  'table.create': {
+    params: {
+      connId: string;
+      table: { database: string; schema?: string; table: string };
+      def: Record<string, unknown>;
+      dryRun?: boolean;
+    };
+    result: { statements: { sql: string; label: string; danger?: string }[]; ok: boolean };
+  };
+}
+
+export type RpcMethod = keyof RpcContract;
+export type RpcParamsOf<M extends RpcMethod> = RpcContract[M]['params'];
+export type RpcResultOf<M extends RpcMethod> = RpcContract[M]['result'];
+
+/* ------------------------------------------------------------------ */
+/* Zod 运行时校验（IPC 边界）                                          */
+/* ------------------------------------------------------------------ */
+
+export const RpcParamSchemas: { [M in RpcMethod]?: z.ZodTypeAny } = {
+  'sys.echo': z.object({ text: z.string() }),
+  'conn.save': ConnConfigSchema.extend({ password: z.string().optional() }),
+  'conn.remove': z.object({ id: z.string().min(1) }),
+  'conn.test': ConnConfigSchema.extend({ password: z.string().optional() }),
+  'meta.databases': z.object({ connId: z.string().min(1) }),
+  'meta.objects': z.object({
+    connId: z.string().min(1),
+    schema: z.string().min(1),
+    kind: z.string().optional(),
+  }),
+  'meta.tableDetail': z.object({
+    connId: z.string().min(1),
+    schema: z.string().min(1),
+    table: z.string().min(1),
+  }),
+  'db.query': z.object({
+    connId: z.string().min(1),
+    req: z.object({
+      sql: z.string().min(1),
+      params: z.array(z.unknown()).optional(),
+      database: z.string().optional(),
+      prefetch: z.number().int().positive().optional(),
+      timeoutMs: z.number().int().nonnegative().optional(),
+      paging: z
+        .object({ limit: z.number().int().positive(), offset: z.number().int().nonnegative() })
+        .optional(),
+    }),
+  }),
+  'db.execute': z.object({
+    connId: z.string().min(1),
+    sql: z.string().min(1),
+    params: z.array(z.unknown()).optional(),
+  }),
+  'db.cancel': z.object({ streamId: z.string().min(1) }),
+  'db.explain': z.object({
+    connId: z.string().min(1),
+    sql: z.string().min(1),
+    database: z.string().optional(),
+  }),
+  'export.start': z.object({
+    connId: z.string().min(1),
+    sql: z.string().min(1),
+    format: z.enum(['csv', 'json', 'sql']),
+    path: z.string().min(1),
+    options: z
+      .object({
+        delimiter: z.string().optional(),
+        includeHeader: z.boolean().optional(),
+        includeCreateTable: z.boolean().optional(),
+      })
+      .optional(),
+  }),
+  'export.cancel': z.object({ streamId: z.string().min(1) }),
+  'app.pickSavePath': z.object({
+    title: z.string(),
+    defaultName: z.string(),
+    filters: z.array(z.object({ name: z.string(), extensions: z.array(z.string()) })),
+  }),
+  'table.fetchRows': z.object({
+    connId: z.string().min(1),
+    table: z.object({
+      database: z.string().min(1),
+      schema: z.string().optional(),
+      table: z.string().min(1),
+    }),
+    page: z.number().int().positive(),
+    pageSize: z.number().int().positive().max(5000),
+  }),
+  'table.applyChanges': z.object({
+    connId: z.string().min(1),
+    table: z.object({
+      database: z.string().min(1),
+      schema: z.string().optional(),
+      table: z.string().min(1),
+    }),
+    changes: z.array(z.record(z.unknown())),
+    dryRun: z.boolean().optional(),
+  }),
+  'table.getDef': z.object({
+    connId: z.string().min(1),
+    table: z.object({
+      database: z.string().min(1),
+      schema: z.string().optional(),
+      table: z.string().min(1),
+    }),
+  }),
+  'table.applyDdl': z.object({
+    connId: z.string().min(1),
+    table: z.object({
+      database: z.string().min(1),
+      schema: z.string().optional(),
+      table: z.string().min(1),
+    }),
+    before: z.record(z.unknown()),
+    after: z.record(z.unknown()),
+    dryRun: z.boolean().optional(),
+  }),
+  'table.create': z.object({
+    connId: z.string().min(1),
+    table: z.object({
+      database: z.string().min(1),
+      schema: z.string().optional(),
+      table: z.string().min(1),
+    }),
+    def: z.record(z.unknown()),
+    dryRun: z.boolean().optional(),
+  }),
+};
+
+/** 需要转发到 DbHost 的方法（主进程不自己执行） */
+const DBHOST_METHODS: ReadonlySet<string> = new Set([
+  'sys.echo',
+  'conn.test',
+  'meta.databases',
+  'meta.objects',
+  'meta.tableDetail',
+  'db.query',
+  'db.execute',
+  'db.cancel',
+  'db.explain',
+  'export.start',
+  'export.cancel',
+  'table.fetchRows',
+  'table.applyChanges',
+  'table.getDef',
+  'table.applyDdl',
+  'table.create',
+]);
+
+export function isDbHostMethod(method: string): boolean {
+  return DBHOST_METHODS.has(method);
+}
+
+/** 流式方法：返回 streamId，结果走 StreamEvent */
+const STREAM_METHODS: ReadonlySet<string> = new Set(['db.query', 'export.start']);
+
+export function isStreamMethod(method: string): boolean {
+  return STREAM_METHODS.has(method);
+}
+
+/* ------------------------------------------------------------------ */
+/* Main ↔ DbHost 传输协议                                              */
+/* ------------------------------------------------------------------ */
+
+export type DbHostInbound =
+  | { kind: 'rpc'; id: string; method: string; params: unknown; conn?: ConnConfigWithSecret }
+  | { kind: 'cancel'; streamId: string }
+  | { kind: 'shutdown' };
+
+export type DbHostOutbound =
+  | { kind: 'ready'; pid: number }
+  | { kind: 'rpc'; id: string; ok: true; result: unknown }
+  | { kind: 'rpc'; id: string; ok: false; error: AppError }
+  | { kind: 'stream'; event: StreamEvent };

@@ -1,0 +1,15 @@
+{
+  "name": "dbstudio",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Modern database management tool (Navicat-like) — Electron + Node.js",
+  "scripts": {
+    "dev": "pnpm --filter @dbstudio/desktop dev",
+    "build": "pnpm --filter @dbstudio/desktop build",
+    "typecheck": "pnpm -r --filter \"./packages/*\" --filter \"./packages/drivers/*\" typecheck && pnpm --filter @dbstudio/desktop typecheck"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "packageManager": "pnpm@12.5.1"
+}

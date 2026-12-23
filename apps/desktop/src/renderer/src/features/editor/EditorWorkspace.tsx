@@ -1,0 +1,649 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Play,
+  Square,
+  X,
+  Loader2,
+  CheckCircle2,
+  XCircle,
+  Info,
+  FileDown,
+  Table2,
+  Star,
+  Wand2,
+  Scissors,
+  Copy,
+  Database,
+  Plus,
+  GitBranch,
+} from 'lucide-react';
+import { Button, cn, ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut } from '@dbstudio/ui-kit';
+import type { ConnConfig } from '@dbstudio/shared';
+import { displayDbType } from '@dbstudio/shared';
+import { useWorkspace } from '@/stores/workspace';
+import { useQueryResult } from '@/lib/useQueryResult';
+import { rpc, errorMessage } from '@/lib/rpc';
+import { SqlEditor, type EditorCatalog, type SqlEditorHandle } from './SqlEditor';
+import { ResultGrid } from '@/features/grid/ResultGrid';
+import { PlanView } from '@/features/plan/PlanView';
+import type { PlanNode } from '@dbstudio/shared';
+import { ExportDialog } from '@/features/export/ExportDialog';
+import { TableDataTab } from '@/features/table-data/TableDataTab';
+import { TableDesigner } from '@/features/table-designer/TableDesigner';
+
+type ResultTab = 'result' | 'message' | 'plan';
+
+const PAGE_SIZE = 500;
+
+export function EditorWorkspace() {
+  const { tabs, activeTabId, setActive, closeTab, updateSql } = useWorkspace();
+  const active = tabs.find((t) => t.id === activeTabId);
+
+  const { result, run, cancel } = useQueryResult();
+  const editorRef = useRef<SqlEditorHandle>(null);
+  const [plan, setPlan] = useState<{ nodes: PlanNode[]; dialect: 'mssql' | 'mysql'; durationMs: number } | null>(null);
+  const [explaining, setExplaining] = useState(false);
+  const [resultTab, setResultTab] = useState<ResultTab>('message');
+  const [messages, setMessages] = useState<{ kind: 'info' | 'ok' | 'err'; text: string }[]>([]);
+  const [page, setPage] = useState(1);
+  const [showExport, setShowExport] = useState(false);
+
+  // 当前连接（供方言与补全用）
+  const [connections, setConnections] = useState<ConnConfig[]>([]);
+  const [catalog, setCatalog] = useState<EditorCatalog | undefined>();
+  useEffect(() => {
+    void rpc('conn.list', undefined).then(setConnections).catch(() => undefined);
+  }, []);
+
+  const conn = useMemo(
+    () => connections.find((c) => c.id === active?.connId),
+    [connections, active?.connId]
+  );
+  const dialect: 'mysql' | 'mssql' = conn?.type === 'mssql' ? 'mssql' : 'mysql';
+  const setTabDatabase = useWorkspace((s) => s.setTabDatabase);
+  const setTabConn = useWorkspace((s) => s.setTabConn);
+  const [dbList, setDbList] = useState<string[]>([]);
+
+  // 库下拉：拉当前连接的库列表
+  useEffect(() => {
+    if (!active?.connId) {
+      setDbList([]);
+      return;
+    }
+    let alive = true;
+    rpc('meta.databases', { connId: active.connId })
+      .then((dbs) => {
+        if (alive) setDbList(dbs.map((d) => d.name));
+      })
+      .catch(() => {
+        if (alive) setDbList([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [active?.connId]);
+
+  // 选中连接后拉补全目录（表 → 列）
+  useEffect(() => {
+    if (!active?.connId) return;
+    let alive = true;
+    (async () => {
+      try {
+        const dbs = await rpc('meta.databases', { connId: active.connId! });
+        const tables: Record<string, string[]> = {};
+        const first = dbs[0]?.name;
+        if (first) {
+          const objs = await rpc('meta.objects', {
+            connId: active.connId!,
+            schema: first,
+            kind: 'table',
+          });
+          for (const o of objs.slice(0, 300)) {
+            tables[o.name] = [];
+          }
+          if (alive) setCatalog({ tables, defaultSchema: first });
+        }
+      } catch {
+        /* 补全目录失败不影响编辑 */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [active?.connId]);
+
+  // 查询状态变化 → 切到结果/消息标签
+  useEffect(() => {
+    if (result.status === 'streaming' || result.status === 'done') {
+      setResultTab('result');
+    } else if (result.status === 'error') {
+      setResultTab('message');
+    }
+  }, [result.status]);
+
+  const execute = useCallback(
+    (text: string, kind: 'selection' | 'statement' | 'all', pageNum = 1) => {
+      if (!active?.connId) {
+        setMessages([{ kind: 'err', text: '当前 Tab 未绑定连接，请先在左侧连接树新建连接' }]);
+        setResultTab('message');
+        return;
+      }
+      if (!text.trim()) {
+        setMessages([{ kind: 'err', text: 'SQL 为空' }]);
+        setResultTab('message');
+        return;
+      }
+      setPage(pageNum);
+      setMessages([
+        { kind: 'info', text: `执行${kind === 'selection' ? '选区' : kind === 'statement' ? '当前语句' : '全部'}…` },
+      ]);
+      void run(
+        active.connId,
+        { sql: text, database: active.database, prefetch: PAGE_SIZE },
+        { pageSize: PAGE_SIZE, page: pageNum }
+      ).then(() => undefined);
+    },
+    [active?.connId, active?.database, run]
+  );
+
+  // 结果落定后写历史
+  useEffect(() => {
+    if (result.status === 'done' && active?.connId) {
+      void window.dbapi.historyAdd({
+        connectionId: active.connId,
+        sql: active.sql.slice(0, 4000),
+        durationMs: result.durationMs ?? undefined,
+        rowCount: result.rowCount,
+        success: true,
+      });
+    }
+    if (result.status === 'error' && active?.connId && result.error) {
+      void window.dbapi.historyAdd({
+        connectionId: active.connId,
+        sql: active.sql.slice(0, 4000),
+        success: false,
+        errorMessage: result.error.message,
+      });
+    }
+  }, [result.status, result.durationMs, result.rowCount, result.error, active?.connId, active?.sql]);
+
+  const running = result.status === 'running' || result.status === 'streaming';
+
+  /** 预估执行计划（不执行查询） */
+  const explain = useCallback(async () => {
+    if (!active?.connId) {
+      setMessages([{ kind: 'err', text: '当前 Tab 未绑定连接' }]);
+      setResultTab('message');
+      return;
+    }
+    const text = (editorRef.current?.getSelection() || active.sql).trim();
+    if (!text) return;
+    setExplaining(true);
+    setResultTab('plan');
+    try {
+      const res = await rpc('db.explain', {
+        connId: active.connId,
+        sql: text,
+        database: active.database,
+      });
+      setPlan(res);
+    } catch (e) {
+      setPlan(null);
+      setMessages([{ kind: 'err', text: errorMessage(e) }]);
+      setResultTab('message');
+    } finally {
+      setExplaining(false);
+    }
+  }, [active?.connId, active?.database, active?.sql]);
+
+  return (
+    <div className="flex min-w-0 flex-1 flex-col">
+      {/* Tab 栏 */}
+      <div className="flex h-9 shrink-0 items-end gap-0 border-b border-border bg-surface-2 px-1">
+        {tabs.map((t) => (
+          <ContextMenu key={t.id}>
+            <ContextMenuTrigger asChild>
+              <div
+                className={cn(
+                  'group flex h-8 max-w-[200px] cursor-default items-center gap-1.5 rounded-t-md border border-b-0 px-3 text-xs',
+                  t.id === activeTabId
+                    ? 'border-border bg-surface text-fg'
+                    : 'border-transparent text-fg-muted hover:text-fg'
+                )}
+                onClick={() => setActive(t.id)}
+              >
+                <span className="truncate">
+                  {t.title}
+                  {t.dirty && <span className="ml-1 text-accent">•</span>}
+                </span>
+                <button
+                  className="ml-1 rounded p-0.5 opacity-0 transition-opacity hover:bg-surface-3 group-hover:opacity-100"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    closeTab(t.id);
+                  }}
+                >
+                  <X size={11} />
+                </button>
+              </div>
+            </ContextMenuTrigger>
+            <ContextMenuContent>
+              <ContextMenuItem onSelect={() => closeTab(t.id)}>
+                <X size={12} /> 关闭
+                <ContextMenuShortcut>⌘W</ContextMenuShortcut>
+              </ContextMenuItem>
+              <ContextMenuItem
+                onSelect={() => {
+                  tabs.filter((o) => o.id !== t.id).forEach((o) => closeTab(o.id));
+                }}
+              >
+                关闭其他
+              </ContextMenuItem>
+              <ContextMenuItem onSelect={() => tabs.forEach((o) => closeTab(o.id))}>
+                关闭全部
+              </ContextMenuItem>
+              <ContextMenuSeparator />
+              <ContextMenuItem
+                onSelect={() => {
+                  void navigator.clipboard.writeText(t.sql);
+                }}
+              >
+                <Copy size={12} /> 复制 SQL
+              </ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenu>
+        ))}
+      </div>
+
+      {active && active.kind === 'designer' && active.table && active.connId ? (
+        <TableDesigner connId={active.connId} table={active.table} />
+      ) : active && active.kind === 'table' && active.table && active.connId ? (
+        <TableDataTab connId={active.connId} table={active.table} />
+      ) : active ? (
+        <>
+          {/* 工具栏 */}
+          <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-surface px-3">
+            {/* 连接 / 数据库下拉（SQL 里不需要写 USE） */}
+            {active.connId ? (
+              <select
+                className="h-7 max-w-[200px] rounded-md border border-border bg-surface-2 px-2 text-xs text-fg outline-none hover:border-accent/40"
+                title="当前数据库（执行 SQL 时切换会话库）"
+                value={active.database ?? ''}
+                onChange={(e) => setTabDatabase(active.id, e.target.value || undefined)}
+              >
+                <option value="">{conn ? `${conn.name} · 默认库` : '默认库'}</option>
+                {dbList.map((db) => (
+                  <option key={db} value={db}>
+                    {db}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <select
+                className="h-7 max-w-[200px] rounded-md border border-warning/50 bg-warning/5 px-2 text-xs text-warning outline-none"
+                title="先选择连接，再执行 SQL"
+                value=""
+                onChange={(e) => {
+                  if (e.target.value) setTabConn(active.id, e.target.value);
+                }}
+              >
+                <option value="">选择连接…</option>
+                {connections.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}（{displayDbType(c.type)}）
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <Button
+              size="sm"
+              disabled={running}
+              onClick={() => {
+                // 工具栏执行 = 全部 SQL；编辑器内 ⌘⏎ 走语句定位
+                execute(active.sql, 'all', 1);
+              }}
+            >
+              {running ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
+              执行
+            </Button>
+            {running && (
+              <Button variant="secondary" size="sm" onClick={cancel}>
+                <Square size={12} /> 取消
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!result.batches.length}
+              onClick={() => setShowExport(true)}
+            >
+              <FileDown size={13} /> 导出
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void explain()}
+              disabled={explaining}
+              title="预估执行计划（不执行查询）"
+            >
+              {explaining ? <Loader2 size={13} className="animate-spin" /> : <GitBranch size={13} />}
+              解释
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              title="收藏当前 SQL（⌘S）"
+              onClick={() => {
+                const name = window.prompt('收藏名称', active.title);
+                if (!name) return;
+                void window.dbapi.favoritesSave({
+                  id: `fav-${Date.now().toString(36)}`,
+                  name,
+                  connectionId: active.connId,
+                  sql: active.sql,
+                });
+                setMessages([{ kind: 'ok', text: `已收藏「${name}」，可在命令面板（⌘K）里搜索` }]);
+                setResultTab('message');
+              }}
+            >
+              <Star size={13} /> 收藏
+            </Button>
+
+            <kbd className="rounded border border-border bg-surface-2 px-1.5 py-0.5 text-2xs text-fg-subtle">
+              ⌘⏎ 当前语句 · ⌘⇧⏎ 全部
+            </kbd>
+
+            <div className="ml-auto flex items-center gap-3 text-2xs text-fg-muted">
+              {result.durationMs !== null && <span>{result.durationMs} ms</span>}
+              {result.rowCount > 0 && (
+                <span className="flex items-center gap-1">
+                  <Table2 size={11} /> {result.rowCount.toLocaleString()} 行
+                </span>
+              )}
+              {result.status === 'done' && (
+                <span className="flex items-center gap-1 text-success">
+                  <CheckCircle2 size={11} /> 完成
+                </span>
+              )}
+              {result.status === 'canceled' && (
+                <span className="text-warning">已取消</span>
+              )}
+            </div>
+          </div>
+
+          {/* 编辑器（右键菜单） */}
+          <div className="flex min-h-0 flex-[3] flex-col">
+            <ContextMenu>
+              <ContextMenuTrigger asChild>
+                <div className="min-h-0 flex-1">
+                  <SqlEditor
+                    ref={editorRef}
+                    value={active.sql}
+                    onChange={(v) => updateSql(active.id, v)}
+                    dialect={dialect}
+                    catalog={catalog}
+                    errorLine={result.error?.position?.line ?? null}
+                    onExecute={(text, kind) => execute(text, kind, 1)}
+                    onExplain={() => void explain()}
+                  />
+                </div>
+              </ContextMenuTrigger>
+              <ContextMenuContent>
+                <ContextMenuItem
+                  onSelect={() => {
+                    const sel = editorRef.current?.getSelection() ?? '';
+                    execute(sel || active.sql, sel ? 'selection' : 'all', 1);
+                  }}
+                >
+                  <Play size={12} /> 执行{editorRef.current?.getSelection() ? '选区' : '全部'}
+                  <ContextMenuShortcut>⌘⏎</ContextMenuShortcut>
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={() => execute(active.sql, 'all', 1)}>
+                  <Play size={12} /> 执行整个脚本
+                  <ContextMenuShortcut>⌘⇧⏎</ContextMenuShortcut>
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+                <ContextMenuItem onSelect={() => editorRef.current?.format()}>
+                  <Wand2 size={12} /> 格式化 SQL
+                  <ContextMenuShortcut>⌘⇧F</ContextMenuShortcut>
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={() => editorRef.current?.selectAll()}>
+                  <Scissors size={12} /> 全选
+                  <ContextMenuShortcut>⌘A</ContextMenuShortcut>
+                </ContextMenuItem>
+                <ContextMenuItem
+                  onSelect={() => {
+                    const sel = editorRef.current?.getSelection() ?? '';
+                    if (sel) void navigator.clipboard.writeText(sel);
+                  }}
+                >
+                  <Copy size={12} /> 复制选区
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+                <ContextMenuItem
+                  onSelect={() => {
+                    const name = window.prompt('收藏名称', active.title);
+                    if (!name) return;
+                    void window.dbapi.favoritesSave({
+                      id: `fav-${Date.now().toString(36)}`,
+                      name,
+                      connectionId: active.connId,
+                      sql: active.sql,
+                    });
+                  }}
+                >
+                  <Star size={12} /> 收藏当前 SQL
+                  <ContextMenuShortcut>⌘S</ContextMenuShortcut>
+                </ContextMenuItem>
+              </ContextMenuContent>
+            </ContextMenu>
+          </div>
+
+          {/* 结果区 */}
+          <div className="flex min-h-0 flex-[2] flex-col border-t border-border bg-surface">
+            <div className="flex h-8 shrink-0 items-center gap-1 border-b border-border px-2">
+              {(
+                [
+                  ['result', `结果集${result.rowCount ? ` (${result.rowCount.toLocaleString()})` : ''}`],
+                  ['message', '消息'],
+                  ['plan', '执行计划'],
+                ] as [ResultTab, string][]
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  className={cn(
+                    'rounded px-2.5 py-1 text-xs',
+                    resultTab === key
+                      ? 'bg-accent/10 text-accent'
+                      : 'text-fg-muted hover:bg-surface-2'
+                  )}
+                  onClick={() => setResultTab(key)}
+                >
+                  {label}
+                </button>
+              ))}
+
+              {/* 分页控件 */}
+              {result.page !== null && result.status === 'done' && (
+                <div className="ml-3 flex items-center gap-1 text-2xs">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-2 text-2xs"
+                    disabled={page <= 1}
+                    onClick={() => {
+                      const p = page - 1;
+                      setPage(p);
+                      execute(active.sql, 'all', p);
+                    }}
+                  >
+                    上一页
+                  </Button>
+                  <span className="px-1 text-fg-muted">第 {page} 页</span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-2 text-2xs"
+                    disabled={result.rowCount < PAGE_SIZE}
+                    onClick={() => {
+                      const p = page + 1;
+                      setPage(p);
+                      execute(active.sql, 'all', p);
+                    }}
+                  >
+                    下一页
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-hidden">
+              {resultTab === 'message' ? (
+                <div className="h-full space-y-1.5 overflow-auto p-3">
+                  {result.status === 'error' && result.error && (
+                    <div className="mb-2 rounded border border-danger/30 bg-danger/5 p-2.5">
+                      <div className="flex items-start gap-1.5 text-xs text-danger">
+                        <XCircle size={12} className="mt-0.5 shrink-0" />
+                        <div>
+                          <div className="font-medium">{result.error.code}</div>
+                          <div className="selectable mt-0.5">{result.error.message}</div>
+                          {result.error.detail && (
+                            <div className="selectable mt-0.5 text-2xs opacity-80">{result.error.detail}</div>
+                          )}
+                          {result.error.hint && (
+                            <div className="mt-1 text-2xs opacity-80">提示：{result.error.hint}</div>
+                          )}
+                          {result.error.position && (
+                            <div className="mt-1 text-2xs opacity-80">
+                              行 {result.error.position.line}，列 {result.error.position.column}
+                              （已定位到编辑器）
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  {messages.length === 0 && result.status === 'idle' ? (
+                    <div className="flex items-center gap-1.5 text-xs text-fg-subtle">
+                      <Info size={12} /> 点击「执行」或按 ⌘⏎ 运行 SQL
+                    </div>
+                  ) : (
+                    messages.map((m, i) => (
+                      <div
+                        key={i}
+                        className={cn(
+                          'flex items-start gap-1.5 text-xs',
+                          m.kind === 'ok' && 'text-success',
+                          m.kind === 'err' && 'text-danger',
+                          m.kind === 'info' && 'text-fg-muted'
+                        )}
+                      >
+                        {m.kind === 'ok' && <CheckCircle2 size={12} className="mt-0.5 shrink-0" />}
+                        {m.kind === 'err' && <XCircle size={12} className="mt-0.5 shrink-0" />}
+                        {m.kind === 'info' && <Info size={12} className="mt-0.5 shrink-0" />}
+                        <span>{m.text}</span>
+                      </div>
+                    ))
+                  )}
+                  {result.status === 'done' && (
+                    <div className="text-2xs text-fg-subtle">
+                      分页策略：{result.meta?.pagingStrategy ?? 'stream-all'}
+                      {result.unstableOrder ? ' · 顺序不稳定（无 ORDER BY）' : ''}
+                    </div>
+                  )}
+                </div>
+              ) : resultTab === 'plan' ? (
+                explaining ? (
+                  <div className="flex h-full items-center justify-center gap-2 text-xs text-fg-subtle">
+                    <Loader2 size={14} className="animate-spin" /> 正在解析执行计划…
+                  </div>
+                ) : (
+                  <PlanView
+                    nodes={plan?.nodes ?? []}
+                    dialect={plan?.dialect ?? dialect}
+                    durationMs={plan?.durationMs}
+                  />
+                )
+              ) : result.meta || result.batches.length > 0 ? (
+                <ResultGrid
+                  columns={result.meta?.columns ?? []}
+                  batches={result.batches}
+                  unstableOrder={result.unstableOrder}
+                  onExport={() => setShowExport(true)}
+                />
+              ) : (
+                <div className="flex h-full items-center justify-center text-xs text-fg-subtle">
+                  {running ? '查询中…' : '执行查询后结果会显示在这里'}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <ExportDialog
+            open={showExport}
+            onClose={() => setShowExport(false)}
+            columns={result.meta?.columns ?? []}
+            batches={result.batches}
+          />
+        </>
+      ) : (
+        <div className="flex flex-1 flex-col items-center justify-center gap-5 text-fg-muted">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-surface-2">
+            <Database size={26} className="text-fg-subtle" />
+          </div>
+          <div className="text-center">
+            <p className="text-sm font-medium text-fg">开始使用 dbstudio</p>
+            <p className="mt-1 text-xs text-fg-subtle">
+              还没有打开任何查询窗口
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-x-8 gap-y-2 text-xs">
+            <div className="flex items-start gap-2">
+              <kbd className="mt-0.5 rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-2xs text-fg-subtle">1</kbd>
+              <span>
+                左侧<span className="text-fg">新建连接</span>
+                <span className="block text-2xs text-fg-subtle">连接 SQL Server / MySQL</span>
+              </span>
+            </div>
+            <div className="flex items-start gap-2">
+              <kbd className="mt-0.5 rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-2xs text-fg-subtle">2</kbd>
+              <span>
+                右键库 → <span className="text-fg">新建查询</span>
+                <span className="block text-2xs text-fg-subtle">或双击表直接看数据</span>
+              </span>
+            </div>
+            <div className="flex items-start gap-2">
+              <kbd className="mt-0.5 rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-2xs text-fg-subtle">⌘K</kbd>
+              <span>
+                命令面板
+                <span className="block text-2xs text-fg-subtle">搜索命令 / 历史 / 收藏</span>
+              </span>
+            </div>
+            <div className="flex items-start gap-2">
+              <kbd className="mt-0.5 rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-2xs text-fg-subtle">⌘⏎</kbd>
+              <span>
+                执行 SQL
+                <span className="block text-2xs text-fg-subtle">工具栏左侧选择数据库</span>
+              </span>
+            </div>
+          </div>
+
+          <Button
+            size="sm"
+            onClick={() =>
+              useWorkspace.getState().openTab({
+                title: `查询 ${tabs.length + 1}`,
+                kind: 'query',
+                sql: 'SELECT 1;\n',
+              })
+            }
+          >
+            <Plus size={13} /> 新建查询
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
