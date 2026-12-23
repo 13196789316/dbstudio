@@ -139,3 +139,40 @@ test('INSERT 生成多列值', () => {
   ]);
   assert.equal(stmts[0].sql, "INSERT INTO `shop`.`users` (`id`, `name`, `age`) VALUES (3, 'n', NULL);");
 });
+
+// —— L1 防线：空改动集/空主键不生成残缺 SQL ——
+test('空 changed 不生成 UPDATE', () => {
+  const stmts = buildChangeSql('mssql', { database: 'd', schema: 'dbo', table: 't' }, [
+    { type: 'update', pk: { id: 1 }, original: { id: 1 }, values: { id: 1 }, changed: [] },
+  ]);
+  assert.equal(stmts.length, 0);
+});
+
+test('空 pk 不生成 UPDATE/DELETE', () => {
+  const stmts = buildChangeSql('mssql', { database: 'd', schema: 'dbo', table: 't' }, [
+    { type: 'update', pk: {}, original: {}, values: { a: 1 }, changed: ['a'] },
+    { type: 'delete', pk: {}, original: {} },
+  ]);
+  assert.equal(stmts.length, 0);
+});
+
+// —— M3：无 WHERE 的 UPDATE/DELETE 检测 ——
+import { isUnconditionalWrite } from '../../../apps/desktop/src/renderer/src/lib/dragdrop.ts';
+
+test('无 WHERE 的 UPDATE 被识别', () => {
+  assert.equal(isUnconditionalWrite('UPDATE users SET status = 0'), true);
+  assert.equal(isUnconditionalWrite('DELETE FROM users'), true);
+});
+
+test('带 WHERE 的不误报', () => {
+  assert.equal(isUnconditionalWrite('UPDATE users SET status = 0 WHERE id = 1'), false);
+  assert.equal(isUnconditionalWrite('DELETE FROM users WHERE id > 10'), false);
+});
+
+test('字符串里的 WHERE/UPDATE 不误报', () => {
+  assert.equal(isUnconditionalWrite("SELECT 'DELETE FROM t' AS x WHERE 1=1"), false);
+});
+
+test('注释里的关键字不误报', () => {
+  assert.equal(isUnconditionalWrite('-- UPDATE users SET x=1\nSELECT 1'), false);
+});

@@ -137,6 +137,11 @@ export function ChangePreviewDialog({
                   以下语句将在<strong>单个事务</strong>内执行，任一失败整体回滚。
                   UPDATE / DELETE 按<strong>主键</strong>定位，只更新明确修改的列；
                   影响行数为 0 表示该行已被删除或不存在。
+                  <br />
+                  <span className="text-warning">
+                    ⚠ 若目标行在你编辑期间被他人修改，本次修改会直接覆盖（last-write-wins），
+                    请确认 SQL 无误后再执行。
+                  </span>
                 </span>
               </div>
               {statements.map((s, i) => (

@@ -65,6 +65,7 @@ export async function runTransfer(o: TransferOptions): Promise<TransferReport[]>
       emit({ streamId, type: 'tableDone', table: tableName, rows, status, detail });
     };
 
+    let tableRows = 0; // 供 catch 报告已写入行数（M1）
     try {
       const exists = targetTables.has(tableName.toLowerCase());
 
@@ -136,7 +137,6 @@ export async function runTransfer(o: TransferOptions): Promise<TransferReport[]>
 
       const colNames = stream.meta.columns.map((c) => c.name);
       let pending: CellValue[][] = [];
-      let tableRows = 0;
 
       const flush = async () => {
         if (pending.length === 0) return;
@@ -187,7 +187,13 @@ export async function runTransfer(o: TransferOptions): Promise<TransferReport[]>
         e instanceof Error
           ? e.message
           : String((e as { message?: string })?.message ?? e);
-      done(0, 'failed', msg);
+      // M1：报告已写入行数，便于断点续传
+      const written = tableRows ?? 0;
+      done(
+        written,
+        'failed',
+        written > 0 ? `${msg}（已写入 ${written} 行）` : msg
+      );
     }
   }
 

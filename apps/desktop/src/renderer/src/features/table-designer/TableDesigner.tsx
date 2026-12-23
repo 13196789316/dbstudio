@@ -314,6 +314,7 @@ export function TableDesigner({ connId, table, isNew }: Props) {
         before={before!}
         after={after!}
         isNew={!!isNew}
+        dialect={dialect}
         onApplied={(msg) => {
           setShowPreview(false);
           setNotice({ kind: 'ok', text: msg });

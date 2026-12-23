@@ -118,6 +118,9 @@ export interface ExecResult {
   meta?: ResultSetMeta;
 }
 
+/** 查询请求默认超时（毫秒）：3 分钟。慢查询超时后自动取消，防止一直卡着。 */
+export const DEFAULT_QUERY_TIMEOUT_MS = 180_000;
+
 export interface QueryRequest {
   sql: string;
   params?: unknown[];
@@ -128,7 +131,7 @@ export interface QueryRequest {
   database?: string;
   /** 预取行数 */
   prefetch?: number;
-  /** 语句超时 ms，0 = 不限 */
+  /** 语句超时 ms；0 = 不限；不传则用 DEFAULT_QUERY_TIMEOUT_MS（3 分钟） */
   timeoutMs?: number;
   /** 强制分页（结果网格翻页用） */
   paging?: { limit: number; offset: number };

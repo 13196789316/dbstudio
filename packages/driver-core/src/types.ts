@@ -82,6 +82,13 @@ export interface Connection {
   listObjects(schema: string, filter?: { kind?: string }): Promise<DbObject[]>;
   describeTable(schema: string, table: string): Promise<TableDetail>;
 
+  /**
+   * 对象的 CREATE 语句（DDL）。
+   * 优先取服务端原生定义（OBJECT_DEFINITION / SHOW CREATE TABLE），
+   * 取不到时由驱动按结构生成。
+   */
+  getCreateSql(schema: string, table: string): Promise<{ ddl: string; source: 'server' | 'generated' }>;
+
   /** ER 图用：库内全部外键关系 */
   listForeignKeys(database: string): Promise<import('@dbstudio/shared').ForeignKeyInfo[]>;
   /** ER 图用：批量取多表的列（一次查询，避免 N 次往返） */

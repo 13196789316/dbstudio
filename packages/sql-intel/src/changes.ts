@@ -113,23 +113,23 @@ export function buildChangeSql(
 
   for (const ch of changes) {
     if (ch.type === 'update' && ch.values && ch.pk && ch.original) {
-      const sets = (ch.changed ?? Object.keys(ch.values))
+      const changedCols = ch.changed ?? Object.keys(ch.values);
+      const pkEntries = Object.entries(ch.pk);
+      // L1 防护：空改动集 / 空主键 → 跳过，避免生成残缺 SQL
+      if (changedCols.length === 0 || pkEntries.length === 0) continue;
+      const sets = changedCols
         .map((k) => `${q(d, k)} = ${l(ch.values![k])}`)
         .join(', ');
       // 定位条件：有主键优先按主键（只更新明确修改的列）
-      const where: string[] = [];
-      for (const [k, v] of Object.entries(ch.pk)) {
-        where.push(`${q(d, k)} = ${l(v)}`);
-      }
+      const where = pkEntries.map(([k, v]) => `${q(d, k)} = ${l(v)}`);
       out.push({
         sql: `UPDATE ${target} SET ${sets} WHERE ${where.join(' AND ')};`,
         label: `UPDATE ${t.table} · PK ${JSON.stringify(ch.pk)}`,
       });
     } else if (ch.type === 'delete' && ch.pk) {
-      const where: string[] = [];
-      for (const [k, v] of Object.entries(ch.pk)) {
-        where.push(`${q(d, k)} = ${l(v)}`);
-      }
+      const pkEntries = Object.entries(ch.pk);
+      if (pkEntries.length === 0) continue; // L1
+      const where = pkEntries.map(([k, v]) => `${q(d, k)} = ${l(v)}`);
       out.push({
         sql: `DELETE FROM ${target} WHERE ${where.join(' AND ')};`,
         label: `DELETE ${t.table} · PK ${JSON.stringify(ch.pk)}`,

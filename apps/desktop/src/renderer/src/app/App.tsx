@@ -7,6 +7,7 @@ import { EditorWorkspace } from '@/features/editor/EditorWorkspace';
 import { CommandPalette } from '@/features/palette/CommandPalette';
 import { ShortcutsDialog } from '@/features/palette/ShortcutsDialog';
 import { TransferDialog } from '@/features/transfer/TransferDialog';
+import { DdlDrawer } from '@/features/ddl/DdlDrawer';
 import { useWorkspace } from '@/stores/workspace';
 import { useTransfer } from '@/stores/transfer';
 
@@ -93,6 +94,8 @@ export function App() {
         )}
         {/* 主区：Tab + 编辑器 + 结果 */}
         <EditorWorkspace />
+        {/* 右侧 DDL 抽屉 */}
+        <DdlDrawer />
       </div>
       <StatusBar />
 

@@ -19,6 +19,7 @@ import {
   Copy,
   Share2,
   ArrowRightLeft,
+  FileCode2,
 } from 'lucide-react';
 import { Button, cn, ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut } from '@dbstudio/ui-kit';
 import type { ConnConfig, DatabaseInfo, DbObject } from '@dbstudio/shared';
@@ -28,6 +29,7 @@ import { rpc, errorMessage } from '@/lib/rpc';
 import { useWorkspace } from '@/stores/workspace';
 import { useSchemaVersion } from '@/stores/schema';
 import { useTransfer } from '@/stores/transfer';
+import { useDdlDrawer } from '@/stores/ddlDrawer';
 import { TreeDragPayload, TREE_DRAG_MIME } from '@/lib/dragdrop';
 import { NewConnectionDialog } from './NewConnectionDialog';
 
@@ -346,6 +348,21 @@ export function ConnectionTree() {
         </ContextMenuItem>
         <ContextMenuItem onSelect={() => openDesignerTab(node)}>
           <Pencil size={12} /> 设计表
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() => {
+            const ref = node.payload?.tableRef;
+            if (ref && node.connId) {
+              useDdlDrawer.getState().show({
+                connId: node.connId,
+                database: ref.database,
+                schema: ref.schema,
+                table: ref.table,
+              });
+            }
+          }}
+        >
+          <FileCode2 size={12} /> 查看 DDL
         </ContextMenuItem>
         <ContextMenuItem onSelect={() => openErTab(node, ref ? [ref.table] : undefined)}>
           <Share2 size={12} /> ER 图（含关联表）

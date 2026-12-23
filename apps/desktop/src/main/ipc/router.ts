@@ -169,7 +169,9 @@ export function setupIpc(deps: RouterDeps): IpcApi {
           }
         }
         let conn: ConnConfigWithSecret | undefined;
-        if (method !== 'conn.test' && method !== 'sys.echo') {
+        // 取消类方法只带 streamId，不需要连接配置
+        const noConnMethods = new Set(['sys.echo', 'db.cancel', 'export.cancel', 'transfer.cancel']);
+        if (!noConnMethods.has(method)) {
           const connId = (v.data as { connId?: string })?.connId;
           if (!connId) {
             return {

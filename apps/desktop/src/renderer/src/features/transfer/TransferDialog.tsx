@@ -3,7 +3,7 @@
  * 跨方言类型映射在 DbHost 内完成；进度与逐表结果实时回显。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { X, Loader2, Play, Square, CheckCircle2, XCircle, MinusCircle, ArrowRight } from 'lucide-react';
+import { X, Loader2, Play, Square, CheckCircle2, XCircle, MinusCircle, ArrowRight, AlertTriangle } from 'lucide-react';
 import { Button } from '@dbstudio/ui-kit';
 import type { ConnConfig, StreamEvent } from '@dbstudio/shared';
 import { displayDbType } from '@dbstudio/shared';
@@ -44,6 +44,10 @@ export function TransferDialog({ open, onClose, initialSourceConnId, initialSour
   const [results, setResults] = useState<TableResult[]>([]);
   const [error, setError] = useState<string | null>(null);
   const cancelRef = useRef<(() => void) | null>(null);
+  // H2：破坏性传输（删表重建）需二次确认
+  const [confirming, setConfirming] = useState(false);
+  const [confirmChecked, setConfirmChecked] = useState(false);
+  const [willDrop, setWillDrop] = useState<string[]>([]);
 
   // 连接列表
   useEffect(() => {
@@ -147,6 +151,36 @@ export function TransferDialog({ open, onClose, initialSourceConnId, initialSour
       setRunning(false);
     }
   }, [srcConn, srcDb, tgtConn, tgtDb, checked, mode, ifExists]);
+
+  /**
+   * 开始前判断是否需要确认（H2）：
+   * 覆盖模式 + 结构变更 = 会删目标表重建 → 必须勾选确认
+   */
+  const beginTransfer = useCallback(async () => {
+    const isDestructive = ifExists === 'replace' && mode !== 'data';
+    if (!isDestructive) {
+      void start();
+      return;
+    }
+    // 查目标库已有的同名表，列出将被删除的清单
+    try {
+      const objs = await rpc('meta.objects', {
+        connId: tgtConn,
+        schema: tgtDb,
+        kind: 'table',
+      });
+      const existing = new Set(objs.map((o) => o.name.toLowerCase()));
+      const drops = [...checked].filter((t) => existing.has(t.toLowerCase()));
+      setWillDrop(drops);
+      setConfirmChecked(false);
+      setConfirming(true);
+    } catch {
+      // 查不到目标表清单时也走确认（宁可多问一次）
+      setWillDrop([...checked]);
+      setConfirmChecked(false);
+      setConfirming(true);
+    }
+  }, [ifExists, mode, tgtConn, tgtDb, checked, start]);
 
   if (!open) return null;
 
@@ -358,6 +392,40 @@ export function TransferDialog({ open, onClose, initialSourceConnId, initialSour
           {error && (
             <div className="rounded bg-danger/10 px-2.5 py-1.5 text-xs text-danger">{error}</div>
           )}
+
+          {/* H2：破坏性传输二次确认 */}
+          {confirming && (
+            <div className="rounded border border-danger/40 bg-danger/5 p-3">
+              <div className="flex items-start gap-1.5 text-xs text-danger">
+                <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+                <div>
+                  <div className="font-medium">以下操作将删除目标库中的表并重建</div>
+                  <div className="mt-1 text-2xs opacity-80">
+                    {willDrop.length > 0 ? (
+                      <>
+                        将被删除的表（共 {willDrop.length} 张）：
+                        <span className="selectable mt-0.5 block font-mono">
+                          {willDrop.slice(0, 20).join('、')}
+                          {willDrop.length > 20 ? ` …等 ${willDrop.length} 张` : ''}
+                        </span>
+                      </>
+                    ) : (
+                      '目标库尚无同名表，将直接创建'
+                    )}
+                  </div>
+                </div>
+              </div>
+              <label className="mt-2 flex cursor-pointer items-center gap-1.5 text-2xs text-fg-muted">
+                <input
+                  type="checkbox"
+                  className="accent-accent"
+                  checked={confirmChecked}
+                  onChange={(e) => setConfirmChecked(e.target.checked)}
+                />
+                我已核对目标库与表清单，确认删除重建
+              </label>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center justify-end gap-2 border-t border-border px-4 py-3">
@@ -384,10 +452,16 @@ export function TransferDialog({ open, onClose, initialSourceConnId, initialSour
           )}
           <Button
             size="sm"
-            disabled={running || checked.size === 0 || !srcDb || !tgtDb}
-            onClick={() => void start()}
+            disabled={
+              running ||
+              checked.size === 0 ||
+              !srcDb ||
+              !tgtDb ||
+              (confirming && !confirmChecked)
+            }
+            onClick={() => void beginTransfer()}
           >
-            <Play size={12} /> 开始传输
+            <Play size={12} /> {confirming ? '确认执行' : '开始传输'}
           </Button>
         </div>
       </div>

@@ -340,6 +340,68 @@ app.whenReady().then(() => {
             console.error(`[e2e] ${t.name}: transfer EXCEPTION`, e);
           }
 
+          // 取消与超时验证（WAITFOR 慢查询）
+          try {
+            // A) 手动取消
+            const cancelResult = await new Promise<string>((resolve) => {
+              let settled = false;
+              const done = (msg: string) => {
+                if (settled) return;
+                settled = true;
+                resolve(msg);
+              };
+              void ipc
+                .callStream(
+                  'db.query',
+                  { connId, req: { sql: "WAITFOR DELAY '00:00:08'; SELECT 1 AS done" } },
+                  (evt) => {
+                    if (evt.type === 'error') done(`取消生效: ${evt.error.code}`);
+                    if (evt.type === 'end') done(`❌ 未被取消 (end)`);
+                  }
+                )
+                .then((res) => {
+                  if ('error' in res) {
+                    done(`ERR:${res.error.message}`);
+                    return;
+                  }
+                  setTimeout(() => {
+                    void ipc
+                      .callRpc('db.cancel', { streamId: res.streamId })
+                      .then(() => {
+                        // 等取消的错误事件到达后再释放监听（避免竞态吞事件）
+                        setTimeout(() => res.dispose(), 4000);
+                      })
+                      .catch(() => undefined);
+                  }, 800);
+                  // 兜底：15 秒没结果也算失败
+                  setTimeout(() => done('❌ 取消未生效（超时未返回事件）'), 15000);
+                })
+                .catch((e) => done(`ERR:${e}`));
+            });
+            console.log(`[e2e] ${t.name}: ${cancelResult}`);
+
+            // B) 超时自动取消（timeoutMs=2000）
+            const timeoutResult = await new Promise<string>((resolve) => {
+              const t0 = Date.now();
+              void ipc
+                .callStream(
+                  'db.query',
+                  { connId, req: { sql: "WAITFOR DELAY '00:00:10'; SELECT 1", timeoutMs: 2000 } },
+                  (evt) => {
+                    if (evt.type === 'error')
+                      resolve(
+                        `${evt.error.code} @${Date.now() - t0}ms: ${evt.error.message.slice(0, 40)}`
+                      );
+                    if (evt.type === 'end') resolve(`❌ 未超时 (end)`);
+                  }
+                )
+                .catch((e) => resolve(`ERR:${e}`));
+            });
+            console.log(`[e2e] ${t.name}: ${timeoutResult}`);
+          } catch (e) {
+            console.error(`[e2e] ${t.name}: cancel/timeout EXCEPTION`, e);
+          }
+
           // 执行计划（预估，不执行查询）
           try {
             const plan = await ipc.callRpc('db.explain', {

@@ -233,6 +233,15 @@ export interface RpcContract {
     };
     result: { statements: { sql: string; label: string; danger?: string }[]; ok: boolean };
   };
+
+  /* 对象 DDL */
+  'table.getDdl': {
+    params: {
+      connId: string;
+      table: { database: string; schema?: string; table: string };
+    };
+    result: { ddl: string; source: 'server' | 'generated' };
+  };
 }
 
 export type RpcMethod = keyof RpcContract;
@@ -369,6 +378,14 @@ export const RpcParamSchemas: { [M in RpcMethod]?: z.ZodTypeAny } = {
     def: z.record(z.unknown()),
     dryRun: z.boolean().optional(),
   }),
+  'table.getDdl': z.object({
+    connId: z.string().min(1),
+    table: z.object({
+      database: z.string().min(1),
+      schema: z.string().optional(),
+      table: z.string().min(1),
+    }),
+  }),
 };
 
 /** 需要转发到 DbHost 的方法（主进程不自己执行） */
@@ -392,6 +409,7 @@ const DBHOST_METHODS: ReadonlySet<string> = new Set([
   'table.getDef',
   'table.applyDdl',
   'table.create',
+  'table.getDdl',
 ]);
 
 export function isDbHostMethod(method: string): boolean {

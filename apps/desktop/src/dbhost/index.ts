@@ -5,12 +5,12 @@
 import {
   appError,
   toAppError,
-  type AppError,
   type DbHostInbound,
   type DbHostOutbound,
   type QueryRequest,
   type ResultSetMeta,
   type StreamEvent,
+  DEFAULT_QUERY_TIMEOUT_MS,
 } from '@dbstudio/shared';
 import {
   planMssqlPaging,
@@ -27,6 +27,48 @@ import { sessions, testConnection } from './sessions.ts';
 import { runExport } from './tasks/export.ts';
 import { runTransfer } from './tasks/transfer.ts';
 import type { Connection } from '@dbstudio/driver-core';
+import type { ConnConfigWithSecret } from '@dbstudio/shared';
+import { scanSql } from '@dbstudio/sql-intel';
+
+/* ------------------------------------------------------------------ */
+/* 数据安全闸门（spec §15 / 评审 H1、M4）                               */
+/* ------------------------------------------------------------------ */
+
+/** 顶层写语句关键字（去注释/字符串后匹配） */
+const WRITE_RE =
+  /\b(UPDATE|DELETE|INSERT|REPLACE|MERGE|DROP|ALTER|TRUNCATE|CREATE|GRANT|REVOKE|EXEC(?:UTE)?)\b/i;
+
+function stripSqlNoise(sql: string): string {
+  return sql
+    .replace(/--[^\n]*/g, ' ')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/'(?:[^']|'')*'/g, "''");
+}
+
+/**
+ * 只读连接拦截写操作（H1）。
+ * - 无 sql 参数：整类操作（表编辑/DDL/传输）直接拦
+ * - 有 sql 参数：仅当语句含写关键字时拦（SELECT 放行）
+ */
+function assertWritable(cfg: ConnConfigWithSecret | undefined, sql?: string): void {
+  if (!cfg?.readOnly) return;
+  if (sql && !WRITE_RE.test(stripSqlNoise(sql))) return;
+  throw appError('ERR_READ_ONLY', '该连接为只读，禁止执行写操作', {
+    hint: '如需修改数据，请编辑连接并取消「只读连接」',
+    retriable: false,
+  });
+}
+
+/** 表数据筛选框拒绝语句分隔符（M4）：`;` 会触发多语句执行 */
+function assertSafeFilter(filter: string): void {
+  const idx = scanSql(filter);
+  if (idx.topLevelSemis.length > 0 || idx.topLevelKeywords.some((k) => k.keyword === 'UNION')) {
+    throw appError('ERR_INVALID_PARAMS', '筛选条件不能包含语句分号或多语句关键字', {
+      hint: '筛选框只接受 WHERE 片段，复杂查询请用查询窗口',
+    });
+  }
+}
+
 
 interface ParentPort {
   postMessage(msg: unknown): void;
@@ -56,12 +98,37 @@ async function handleRpc(
 ): Promise<void> {
   const held: Connection[] = [];
   activeHeld = held;
+  // 通用超时兜底：防止元数据/连接类请求被锁等待挂死（默认 3 分钟）
+  const timeoutMs = method === 'conn.test' ? 60_000 : DEFAULT_QUERY_TIMEOUT_MS;
+  let timer: NodeJS.Timeout | undefined;
+
+  const work = dispatch(id, method, params, conn);
+  // race 的败者若稍后 reject，挂上兜底避免 unhandled rejection
+  work.catch(() => undefined);
+
   try {
-    const result = await dispatch(id, method, params, conn);
-    if (result !== undefined) send({ kind: 'rpc', id, ok: true, result });
+    const result = await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              appError('ERR_TIMEOUT', `调用 ${method} 超过 ${Math.round(timeoutMs / 1000)} 秒已中断`, {
+                retriable: true,
+                hint: '服务器可能正被锁等待阻塞，稍后重试',
+              })
+            ),
+          timeoutMs
+        );
+      }),
+    ]);
+    // 有返回值的方法回传结果；void 方法（如 db.cancel）也要回执，
+    // 否则调用方的 invoke 永远不 resolve
+    send({ kind: 'rpc', id, ok: true, result: result ?? null });
   } catch (e) {
     send({ kind: 'rpc', id, ok: false, error: toAppError(e) });
   } finally {
+    if (timer) clearTimeout(timer);
     activeHeld = null;
     for (const c of held) sessions.release(c.id, c);
   }
@@ -165,6 +232,8 @@ async function dispatch(
 
     case 'db.execute': {
       const c = await requireSession(connConfig);
+      // H1：只读连接拦截写语句
+      assertWritable(connConfig, String(p['sql']));
       return await c.execute(
         { sql: String(p['sql']), params: p['params'] as unknown[] | undefined },
         new AbortController().signal
@@ -218,12 +287,14 @@ async function dispatch(
 
       // 表结构（拿列类型做精度规避 + PK）
       const detail = await c.describeTable(ref.database, ref.schema ? `${ref.schema}.${ref.table}` : ref.table);
+      const filter = p['filter'] ? String(p['filter']) : undefined;
+      if (filter) assertSafeFilter(filter); // M4：拒绝语句分隔符
       const select = buildTableSelect(
         dialect,
         ref,
         detail.columns,
         undefined,
-        p['filter'] ? String(p['filter']) : undefined
+        filter
       );
 
       const plan =
@@ -254,6 +325,7 @@ async function dispatch(
 
     case 'table.applyChanges': {
       const c = await requireSession(connConfig);
+      assertWritable(connConfig); // H1：写操作整类拦截
       const ref = p['table'] as { database: string; schema?: string; table: string };
       const dialect = c.type === 'mssql' ? 'mssql' : 'mysql';
       const changes = (p['changes'] ?? []) as RowChange[];
@@ -298,6 +370,7 @@ async function dispatch(
 
     case 'table.applyDdl': {
       const c = await requireSession(connConfig);
+      assertWritable(connConfig); // H1
       const ref = p['table'] as { database: string; schema?: string; table: string };
       const dialect = c.type === 'mssql' ? 'mssql' : 'mysql';
       const before = p['before'] as unknown as TableDef;
@@ -315,6 +388,7 @@ async function dispatch(
 
     case 'table.create': {
       const c = await requireSession(connConfig);
+      assertWritable(connConfig); // H1
       const ref = p['table'] as { database: string; schema?: string; table: string };
       const dialect = c.type === 'mssql' ? 'mssql' : 'mysql';
       const def = p['def'] as unknown as TableDef;
@@ -324,6 +398,13 @@ async function dispatch(
       if (stmt.danger) return { statements: [stmt], ok: false };
       await c.executeTransaction([stmt.sql]);
       return { statements: [stmt], ok: true };
+    }
+
+    case 'table.getDdl': {
+      const c = await requireSession(connConfig);
+      const ref = p['table'] as { database: string; schema?: string; table: string };
+      const tableArg = ref.schema ? `${ref.schema}.${ref.table}` : ref.table;
+      return await c.getCreateSql(ref.database, tableArg);
     }
 
     default:
@@ -371,15 +452,26 @@ async function runQueryStream(
   const streamId = String(p['__streamId'] ?? rpcId);
   const ctrl = new AbortController();
   streams.set(streamId, ctrl);
-
   const emit = (evt: StreamEvent) => send({ kind: 'stream', event: evt });
+
+  // 默认 3 分钟超时：慢查询到点自动取消，防止一直卡着
+  const req = p['req'] as QueryRequest;
+  const timeoutMs =
+    req.timeoutMs && req.timeoutMs >= 0 ? req.timeoutMs : DEFAULT_QUERY_TIMEOUT_MS;
+  let timedOut = false;
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          ctrl.abort();
+        }, timeoutMs)
+      : undefined;
 
   // 流式任务自管连接：流结束才归还，避免长查询阻塞其他 Tab 时被提前释放
   const borrowed = cfg ? await sessions.acquire(cfg) : null;
   try {
     if (!borrowed) throw appError('ERR_INVALID_PARAMS', '缺少连接配置');
     const c = borrowed;
-    const req = p['req'] as QueryRequest;
     const t0 = Date.now();
 
     // 分页改写：按连接的兼容级别选分支（spec §4.2）
@@ -415,7 +507,16 @@ async function runQueryStream(
       emit({ streamId, type: 'progress', loaded });
     }
 
-    if (!ctrl.signal.aborted) {
+    if (ctrl.signal.aborted) {
+      // 用户主动取消（非超时）：必须回执，否则 UI 永远停在「执行中」
+      if (!timedOut) {
+        emit({
+          streamId,
+          type: 'error',
+          error: appError('ERR_CANCELED', '查询已取消', { retriable: true }),
+        });
+      }
+    } else {
       emit({
         streamId,
         type: 'end',
@@ -423,9 +524,32 @@ async function runQueryStream(
       });
     }
   } catch (e) {
-    const err: AppError = toAppError(e);
-    if (!ctrl.signal.aborted) emit({ streamId, type: 'error', error: err });
+    if (timedOut) {
+      // 超时自动取消：给用户明确提示，而不是笼统的 Canceled
+      emit({
+        streamId,
+        type: 'error',
+        error: appError(
+          'ERR_TIMEOUT',
+          `查询超过 ${Math.round(timeoutMs / 1000)} 秒，已自动取消`,
+          {
+            retriable: true,
+            hint: '可拆分查询、加索引缩小范围，或在连接配置中调整查询超时',
+          }
+        ),
+      });
+    } else if (ctrl.signal.aborted) {
+      // 用户主动取消：chunks() 抛出的 Canceled 错误也统一回执
+      emit({
+        streamId,
+        type: 'error',
+        error: appError('ERR_CANCELED', '查询已取消', { retriable: true }),
+      });
+    } else {
+      emit({ streamId, type: 'error', error: toAppError(e) });
+    }
   } finally {
+    if (timer) clearTimeout(timer);
     streams.delete(streamId);
     if (borrowed) sessions.release(borrowed.id, borrowed);
   }
@@ -442,13 +566,25 @@ async function runExportStream(
   streams.set(streamId, ctrl);
   const emit = (evt: StreamEvent) => send({ kind: 'stream', event: evt });
 
+  // 导出同样受默认 3 分钟超时保护（超大表导出可后续单独放宽）
+  const timer = setTimeout(() => ctrl.abort(), DEFAULT_QUERY_TIMEOUT_MS);
+
   const borrowed = cfg ? await sessions.acquire(cfg) : null;
   try {
     if (!borrowed) throw appError('ERR_INVALID_PARAMS', '缺少连接配置');
     await runExport(borrowed, p as never, ctrl.signal, emit, streamId);
   } catch (e) {
     if (!ctrl.signal.aborted) emit({ streamId, type: 'error', error: toAppError(e) });
+    else
+      emit({
+        streamId,
+        type: 'error',
+        error: appError('ERR_TIMEOUT', `导出超过 ${Math.round(DEFAULT_QUERY_TIMEOUT_MS / 1000)} 秒，已自动取消`, {
+          retriable: true,
+        }),
+      });
   } finally {
+    clearTimeout(timer);
     streams.delete(streamId);
     if (borrowed) sessions.release(borrowed.id, borrowed);
   }
@@ -470,6 +606,14 @@ async function runTransferStream(rpcId: string, p: Record<string, unknown>): Pro
       type: 'error',
       error: appError('ERR_INVALID_PARAMS', '缺少源/目标连接配置'),
     });
+    streams.delete(streamId);
+    return;
+  }
+  // H1：目标端只读则拒绝（源端只读是正常的——只读源是常见用法）
+  try {
+    assertWritable(targetCfg);
+  } catch (e) {
+    emit({ streamId, type: 'error', error: toAppError(e) });
     streams.delete(streamId);
     return;
   }

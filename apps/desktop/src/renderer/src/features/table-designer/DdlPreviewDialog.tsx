@@ -16,6 +16,7 @@ interface Props {
   before: TableDef;
   after: TableDef;
   isNew?: boolean;
+  dialect?: 'mssql' | 'mysql';
   onApplied: (message: string) => void;
   onError: (message: string) => void;
 }
@@ -34,6 +35,7 @@ export function DdlPreviewDialog({
   before,
   after,
   isNew,
+  dialect,
   onApplied,
   onError,
 }: Props) {
@@ -94,6 +96,10 @@ export function DdlPreviewDialog({
   if (!open) return null;
 
   const dangerCount = statements.filter((s) => s.danger).length;
+  // H4：MySQL 的 DDL 会隐式提交，事务保护无效
+  const isMysqlDdl =
+    dialect === 'mysql' &&
+    statements.some((s) => /\b(CREATE|ALTER|DROP|TRUNCATE)\b/i.test(s.sql));
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={onClose}>
@@ -124,6 +130,15 @@ export function DdlPreviewDialog({
             <div className="py-6 text-center text-xs text-fg-subtle">结构无变化，没有需要执行的语句</div>
           ) : (
             <div className="space-y-2">
+              {isMysqlDdl && (
+                <div className="flex items-start gap-1.5 rounded border border-warning/40 bg-warning/5 px-2.5 py-2 text-2xs text-warning">
+                  <AlertTriangle size={11} className="mt-0.5 shrink-0" />
+                  <span>
+                    <strong>MySQL 的 DDL 不可回滚</strong>——隐式提交机制下，中途失败时已执行的语句不会撤销。
+                    建议先备份结构，或逐条执行以便出错时手动处理。
+                  </span>
+                </div>
+              )}
               {statements.map((s, i) => (
                 <div
                   key={i}

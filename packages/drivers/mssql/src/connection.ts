@@ -7,7 +7,7 @@
  *   取消：request.cancel()
  */
 import tedious from 'tedious';
-import { toAtParams, parseShowplanXml } from '@dbstudio/sql-intel';
+import { toAtParams, parseShowplanXml, generateCreateTable } from '@dbstudio/sql-intel';
 import type {
   Capabilities,
   Connection,
@@ -437,6 +437,51 @@ export class MssqlConnection implements Connection {
   }
 
   /** ER 图用：库内全部外键（一次查询，按约束聚合列） */
+  /**
+   * 对象 DDL：优先 OBJECT_DEFINITION（服务端原生定义），
+   * NULL 时按结构生成（老表/系统对象常见）。
+   */
+  async getCreateSql(
+    schema: string,
+    table: string
+  ): Promise<{ ddl: string; source: 'server' | 'generated' }> {
+    const [tschema, tname] = table.includes('.') ? table.split('.') : ['dbo', table];
+    const path = `[${schema.replace(/]/g, ']]')}].[${tschema.replace(/]/g, ']]')}]`;
+
+    try {
+      const { rows } = await this.runSql(
+        `SELECT OBJECT_DEFINITION(OBJECT_ID(N'${escapeSqlLiteral(path)}')) AS ddl`
+      );
+      const ddl = rows[0]?.[0];
+      if (ddl && String(ddl).trim()) {
+        return { ddl: String(ddl).trim(), source: 'server' };
+      }
+    } catch {
+      /* 无权限或对象不存在 → 走生成 */
+    }
+
+    // 回退：按结构生成
+    const detail = await this.describeTable(schema, `${tschema}.${tname}`);
+    const columns = detail.columns.map((c) => ({
+      name: c.name,
+      type: c.dataType,
+      length: typeof c.rawType === 'string' && /\((\d+|max)\)/.test(c.rawType)
+        ? (/\(max\)/.test(c.rawType) ? ('max' as const) : Number(c.rawType.match(/\((\d+)\)/)![1]))
+        : undefined,
+      precision: c.precision,
+      scale: c.scale,
+      nullable: c.nullable,
+      isPrimaryKey: c.isPrimaryKey,
+      isAutoIncrement: c.isAutoIncrement,
+    }));
+    const stmt = generateCreateTable(
+      { columns, primaryKey: detail.columns.filter((c) => c.isPrimaryKey).map((c) => c.name) },
+      'mssql',
+      { database: schema, schema: tschema, table: tname }
+    );
+    return { ddl: stmt.sql, source: 'generated' };
+  }
+
   async listForeignKeys(database: string): Promise<ForeignKeyInfo[]> {
     const sql = `
       SELECT

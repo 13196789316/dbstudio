@@ -23,7 +23,7 @@ import { displayDbType } from '@dbstudio/shared';
 import { useWorkspace } from '@/stores/workspace';
 import { useQueryResult } from '@/lib/useQueryResult';
 import { rpc, errorMessage } from '@/lib/rpc';
-import { readTreeDragPayload, defaultSelectSql, TREE_DRAG_MIME } from '@/lib/dragdrop';
+import { readTreeDragPayload, defaultSelectSql, TREE_DRAG_MIME, isUnconditionalWrite } from '@/lib/dragdrop';
 import { SqlEditor, type EditorCatalog, type SqlEditorHandle } from './SqlEditor';
 import { ResultGrid } from '@/features/grid/ResultGrid';
 import { PlanView } from '@/features/plan/PlanView';
@@ -134,6 +134,13 @@ export function EditorWorkspace() {
         setMessages([{ kind: 'err', text: 'SQL 为空' }]);
         setResultTab('message');
         return;
+      }
+      // M3：无 WHERE 的 UPDATE/DELETE 二次确认（防全表误更新）
+      if (isUnconditionalWrite(text)) {
+        const ok = window.confirm(
+          '该语句包含没有 WHERE 子句的 UPDATE / DELETE，可能影响整张表的数据。\n\n确定要执行吗？'
+        );
+        if (!ok) return;
       }
       setPage(pageNum);
       setMessages([
@@ -406,6 +413,9 @@ export function EditorWorkspace() {
             <kbd className="rounded border border-border bg-surface-2 px-1.5 py-0.5 text-2xs text-fg-subtle">
               ⌘⏎ 当前语句 · ⌘⇧⏎ 全部
             </kbd>
+            <span className="text-2xs text-fg-subtle" title="慢查询超过 3 分钟会自动取消，也可随时点「取消」中断">
+              慢查询 3 分钟自动取消
+            </span>
 
             <div className="ml-auto flex items-center gap-3 text-2xs text-fg-muted">
               {result.durationMs !== null && <span>{result.durationMs} ms</span>}

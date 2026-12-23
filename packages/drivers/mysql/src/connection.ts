@@ -7,7 +7,7 @@
  */
 import { createConnection, type Connection as MysqlPromiseConn } from 'mysql2/promise';
 import type { RowDataPacket } from 'mysql2';
-import { explainRowsToTree } from '@dbstudio/sql-intel';
+import { explainRowsToTree, generateCreateTable } from '@dbstudio/sql-intel';
 import type {
   Capabilities,
   Connection,
@@ -302,6 +302,49 @@ export class MysqlConnection implements Connection {
 
   async loadCompletionCatalog(): Promise<never> {
     throw notImplemented('loadCompletionCatalog');
+  }
+
+  /** 对象 DDL：SHOW CREATE TABLE 原生返回 */
+  async getCreateSql(
+    schema: string,
+    table: string
+  ): Promise<{ ddl: string; source: 'server' | 'generated' }> {
+    const tname = table.includes('.') ? table.split('.').pop()! : table;
+    try {
+      const [rowsRaw] = await this.wrap(
+        this.conn.query<Rows>(
+          `SHOW CREATE TABLE \`${schema.replace(/`/g, '``')}\`.\`${tname.replace(/`/g, '``')}\``
+        )
+      );
+      const rows = lowerRows(rowsRaw as Record<string, unknown>[]);
+      const ddl = rows[0]?.['create table'] ?? rows[0]?.['create view'];
+      if (ddl && String(ddl).trim()) {
+        return { ddl: String(ddl).trim(), source: 'server' };
+      }
+    } catch {
+      /* 视图/存储过程用 SHOW CREATE 会失败 → 走生成 */
+    }
+
+    const detail = await this.describeTable(schema, tname);
+    const columns = detail.columns.map((c) => ({
+      name: c.name,
+      type: c.dataType,
+      length:
+        typeof c.rawType === 'string' && /\((\d+)\)/.test(c.rawType)
+          ? Number(c.rawType.match(/\((\d+)\)/)![1])
+          : undefined,
+      precision: c.precision,
+      scale: c.scale,
+      nullable: c.nullable,
+      isPrimaryKey: c.isPrimaryKey,
+      isAutoIncrement: c.isAutoIncrement,
+    }));
+    const stmt = generateCreateTable(
+      { columns, primaryKey: detail.columns.filter((c) => c.isPrimaryKey).map((c) => c.name) },
+      'mysql',
+      { database: schema, table: tname }
+    );
+    return { ddl: stmt.sql, source: 'generated' };
   }
 
   /** ER 图用：库内全部外键 */
