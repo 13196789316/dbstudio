@@ -2,6 +2,7 @@
  * SQL Server 方言适配：tedious 类型映射 + 错误规范化（spec §4.3 / §4.5）
  */
 import type { ColumnMeta, UnifiedType, AppError, ErrorCode, CellValue } from '@dbstudio/shared';
+import { formatUtcWallClock } from '@dbstudio/shared';
 
 /** tedious TYPES 名 → 统一类型
  * 注意 tedious 对部分列返回族名（IntN / DecimalN / FloatN / BitN / DateTimeN …），
@@ -138,7 +139,8 @@ export function convertValue(value: unknown, unified: UnifiedType): CellValue {
   if (value === null || value === undefined) return null;
 
   if (value instanceof Date) {
-    return value.toISOString();
+    // tedious 把墙上时间构造为 UTC 分量 Date，必须按 UTC 分量还原
+    return formatUtcWallClock(value);
   }
 
   if (Buffer.isBuffer(value)) {

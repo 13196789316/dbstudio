@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, shell } from 'electron';
+import { app, BrowserWindow, Menu, nativeImage, shell } from 'electron';
 import { join } from 'path';
 import { DbHostManager } from './dbhost-manager';
 import { LocalStore } from './localdb/store';
@@ -20,6 +20,8 @@ function createWindow(): void {
     show: false,
     backgroundColor: '#0f172a',
     title: 'dbstudio',
+    // 窗口/任务栏图标（macOS 打包后由 .icns 提供，这里覆盖 Windows/Linux 与开发态）
+    icon: nativeImage.createFromPath(join(__dirname, '../../resources/icon.png')),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,

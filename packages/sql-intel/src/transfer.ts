@@ -5,6 +5,7 @@
  * 长度/精度尽量保留；目标没有的类型退化为最接近的安全类型。
  */
 import type { CellValue } from '@dbstudio/shared';
+import { normalizeDatetimeLiteral } from '@dbstudio/shared';
 import type { Dialect } from './changes.ts';
 import { qMssqlName, qMysqlName, sqlLiteral, mysqlLiteral } from './quote.ts';
 
@@ -227,7 +228,10 @@ export function buildCreateTableSql(
   const cols = columns.map((c) => {
     const type = mapTypeToDialect(c, target);
     const parts = [q(target, c.name), type];
-    if (c.isAutoIncrement && target === 'mysql') parts.push('AUTO_INCREMENT');
+    // 自增：MySQL 用 AUTO_INCREMENT，MSSQL 用 IDENTITY(1,1)
+    if (c.isAutoIncrement) {
+      parts.push(target === 'mysql' ? 'AUTO_INCREMENT' : 'IDENTITY(1,1)');
+    }
     parts.push(c.nullable ? 'NULL' : 'NOT NULL');
     return parts.join(' ');
   });
@@ -265,7 +269,9 @@ function literal(v: CellValue, lit: (s: string) => string): string {
   if (typeof v === 'number') return Number.isFinite(v) ? String(v) : 'NULL';
   if (typeof v === 'boolean') return v ? '1' : '0';
   if (typeof v === 'object' && '$ref' in v) return 'NULL';
-  return lit(String(v));
+  // 时间串归一：两方言 datetime 字面量都认 `YYYY-MM-DD HH:MM:SS`，
+  // 吸收上游可能带 T/Z 的 ISO 形态
+  return lit(normalizeDatetimeLiteral(String(v)));
 }
 
 /** MSSQL 保留自增值需要 IDENTITY_INSERT */

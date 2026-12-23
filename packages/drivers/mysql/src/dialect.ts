@@ -2,6 +2,7 @@
  * MySQL / MariaDB 方言适配：mysql2 字段类型映射 + 错误规范化（spec §5）
  */
 import type { ColumnMeta, UnifiedType, AppError, ErrorCode, CellValue } from '@dbstudio/shared';
+import { formatWallClock } from '@dbstudio/shared';
 
 /** mysql2 字段类型码 → 统一类型 */
 export function unifyType(typeCode: number, _flags: number, decimals: number): UnifiedType {
@@ -86,7 +87,7 @@ export function convertValue(value: unknown, unified: UnifiedType): CellValue {
   if (value === null || value === undefined) return null;
 
   if (value instanceof Date) {
-    return value.toISOString();
+    return formatWallClock(value);
   }
 
   if (Buffer.isBuffer(value)) {
@@ -107,6 +108,23 @@ export function convertValue(value: unknown, unified: UnifiedType): CellValue {
         ? value
         : String(value);
   }
+}
+
+/**
+ * 行键归一为小写。
+ * mysql2 走 prepared statement（带参数）时列名以表定义大小写返回
+ * （information_schema 是大写），文本协议则跟随 SQL 文本大小写。
+ * 元数据查询按小写键取值，必须归一；用户查询结果不走这里。
+ */
+export function lowerKeys(r: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(r)) out[k.toLowerCase()] = v;
+  return out;
+}
+
+/** 批量归一 */
+export function lowerRows(rows: Record<string, unknown>[]): Record<string, unknown>[] {
+  return rows.map(lowerKeys);
 }
 
 /* ---------------- 错误规范化 ---------------- */

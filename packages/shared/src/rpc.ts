@@ -183,6 +183,8 @@ export interface RpcContract {
       table: { database: string; schema?: string; table: string };
       page: number;
       pageSize: number;
+      /** WHERE 条件片段（用户输入的筛选表达式） */
+      filter?: string;
     };
     result: {
       meta: ResultSetMeta;
@@ -326,6 +328,7 @@ export const RpcParamSchemas: { [M in RpcMethod]?: z.ZodTypeAny } = {
     }),
     page: z.number().int().positive(),
     pageSize: z.number().int().positive().max(5000),
+    filter: z.string().max(2000).optional(),
   }),
   'table.applyChanges': z.object({
     connId: z.string().min(1),

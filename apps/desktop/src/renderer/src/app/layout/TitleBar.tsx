@@ -1,6 +1,7 @@
-import { Moon, Sun, Command, Database } from 'lucide-react';
+import { Moon, Sun, Command } from 'lucide-react';
 import { Button } from '@dbstudio/ui-kit';
 import { useTheme } from '@/stores/theme';
+import logo from '../../assets/logo.png';
 
 export function TitleBar({ onOpenPalette }: { onOpenPalette: () => void }) {
   const { mode, resolved, setMode } = useTheme();
@@ -9,9 +10,12 @@ export function TitleBar({ onOpenPalette }: { onOpenPalette: () => void }) {
     <header className="flex h-11 shrink-0 items-center gap-3 border-b border-border bg-surface px-3">
       {/* 品牌 */}
       <div className="flex items-center gap-2">
-        <div className="flex h-6 w-6 items-center justify-center rounded-md bg-accent text-white">
-          <Database size={14} />
-        </div>
+        <img
+          src={logo}
+          alt="dbstudio"
+          className="h-7 w-7 object-contain"
+          draggable={false}
+        />
         <span className="text-[13px] font-semibold tracking-tight text-fg">dbstudio</span>
         <span className="rounded bg-surface-2 px-1.5 py-0.5 text-2xs font-medium text-fg-subtle">
           M5

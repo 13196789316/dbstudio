@@ -23,6 +23,7 @@ import { displayDbType } from '@dbstudio/shared';
 import { useWorkspace } from '@/stores/workspace';
 import { useQueryResult } from '@/lib/useQueryResult';
 import { rpc, errorMessage } from '@/lib/rpc';
+import { readTreeDragPayload, defaultSelectSql, TREE_DRAG_MIME } from '@/lib/dragdrop';
 import { SqlEditor, type EditorCatalog, type SqlEditorHandle } from './SqlEditor';
 import { ResultGrid } from '@/features/grid/ResultGrid';
 import { PlanView } from '@/features/plan/PlanView';
@@ -170,6 +171,42 @@ export function EditorWorkspace() {
 
   const running = result.status === 'running' || result.status === 'streaming';
 
+  /**
+   * 树对象拖入右侧（编辑器外）：
+   *  - 有查询窗 → 激活并在光标处插入表名
+   *  - 没有查询窗 → 新建并带默认查询（绑定连接与库）
+   */
+  const onWorkspaceDrop = useCallback(
+    (e: React.DragEvent) => {
+      const payload = readTreeDragPayload(e.dataTransfer);
+      if (!payload) return;
+      e.preventDefault();
+
+      const st = useWorkspace.getState();
+      const queryTab =
+        st.tabs.find((t) => t.id === st.activeTabId && t.kind === 'query') ??
+        st.tabs.find((t) => t.kind === 'query');
+
+      if (queryTab) {
+        if (st.activeTabId !== queryTab.id) st.setActive(queryTab.id);
+        // 等 Tab 切换与文档同步完成后再插入
+        setTimeout(() => editorRef.current?.insert(payload.name), 60);
+        return;
+      }
+
+      const targetConn = connections.find((c) => c.id === payload.connId);
+      const dialect = targetConn?.type === 'mssql' ? 'mssql' : 'mysql';
+      st.openTab({
+        title: `查询 ${st.tabs.length + 1}`,
+        kind: 'query',
+        connId: payload.connId,
+        database: payload.database,
+        sql: defaultSelectSql(payload, dialect),
+      });
+    },
+    [connections]
+  );
+
   /** 预估执行计划（不执行查询） */
   const explain = useCallback(async () => {
     if (!active?.connId) {
@@ -198,7 +235,16 @@ export function EditorWorkspace() {
   }, [active?.connId, active?.database, active?.sql]);
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col">
+    <div
+      className="flex min-w-0 flex-1 flex-col"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes(TREE_DRAG_MIME)) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+        }
+      }}
+      onDrop={onWorkspaceDrop}
+    >
       {/* Tab 栏 */}
       <div className="flex h-9 shrink-0 items-end gap-0 border-b border-border bg-surface-2 px-1">
         {tabs.map((t) => (
@@ -265,7 +311,7 @@ export function EditorWorkspace() {
       ) : active && active.kind === 'designer' && active.table && active.connId ? (
         <TableDesigner connId={active.connId} table={active.table} />
       ) : active && active.kind === 'table' && active.table && active.connId ? (
-        <TableDataTab connId={active.connId} table={active.table} />
+        <TableDataTab connId={active.connId} table={active.table} dialect={dialect} />
       ) : active ? (
         <>
           {/* 工具栏 */}

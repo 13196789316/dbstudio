@@ -218,7 +218,13 @@ async function dispatch(
 
       // 表结构（拿列类型做精度规避 + PK）
       const detail = await c.describeTable(ref.database, ref.schema ? `${ref.schema}.${ref.table}` : ref.table);
-      const select = buildTableSelect(dialect, ref, detail.columns);
+      const select = buildTableSelect(
+        dialect,
+        ref,
+        detail.columns,
+        undefined,
+        p['filter'] ? String(p['filter']) : undefined
+      );
 
       const plan =
         dialect === 'mssql'

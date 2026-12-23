@@ -16,6 +16,7 @@ import {
   buildBatchInsertSql,
   buildCreateTableSql,
   buildIdentityInsertSql,
+  buildTableSelect,
   type TransferColumn,
   type TableTarget,
 } from '@dbstudio/sql-intel';
@@ -125,10 +126,12 @@ export async function runTransfer(o: TransferOptions): Promise<TransferReport[]>
       }
 
       // 数据：源端流式读
+      // 用 buildTableSelect（而非 SELECT *）：高精度 decimal 列会被转成字符串，
+      // 避免 MSSQL 侧 tedious 按 double 解析丢精度（spec §4.3）
       const hasIdentity = columns.some((c) => c.isAutoIncrement);
       const needsIdentityInsert = target.type === 'mssql' && hasIdentity;
 
-      const readSql = `SELECT * FROM ${qualifyRef(sDialect, sourceRef)}`;
+      const readSql = buildTableSelect(sDialect, sourceRef, srcCols.columns);
       const stream = await source.query({ sql: readSql }, signal);
 
       const colNames = stream.meta.columns.map((c) => c.name);
@@ -146,7 +149,11 @@ export async function runTransfer(o: TransferOptions): Promise<TransferReport[]>
       };
 
       if (needsIdentityInsert) {
-        await target.executeTransaction([buildIdentityInsertSql(targetRef, true)]);
+        // 目标表可能没有 identity 列（如已存在且结构不同）→ 容错，
+        // 失败时按普通插入继续（显式值仍可写入非自增列）
+        await target
+          .executeTransaction([buildIdentityInsertSql(targetRef, true)])
+          .catch(() => undefined);
       }
 
       try {

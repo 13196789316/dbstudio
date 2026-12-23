@@ -28,6 +28,7 @@ import { rpc, errorMessage } from '@/lib/rpc';
 import { useWorkspace } from '@/stores/workspace';
 import { useSchemaVersion } from '@/stores/schema';
 import { useTransfer } from '@/stores/transfer';
+import { TreeDragPayload, TREE_DRAG_MIME } from '@/lib/dragdrop';
 import { NewConnectionDialog } from './NewConnectionDialog';
 
 type NodeKind = 'connection' | 'database' | 'category' | 'object';
@@ -61,6 +62,7 @@ export function ConnectionTree() {
   const [selected, setSelected] = useState<string | null>(null);
   const [showNew, setShowNew] = useState(false);
   const [editingConn, setEditingConn] = useState<ConnConfig | null>(null);
+  const [nodeFilter, setNodeFilter] = useState('');
   const schemaVersion = useSchemaVersion((s) => s.version);
   const [stale, setStale] = useState(false);
 
@@ -422,9 +424,27 @@ export function ConnectionTree() {
           <div
             className={cn(
               'tree-row group flex h-[26px] cursor-default items-center gap-1 rounded px-1.5 text-xs',
-              isSelected && 'active'
+              isSelected && 'active',
+              node.kind === 'object' && 'cursor-grab active:cursor-grabbing'
             )}
             style={{ paddingLeft: 8 + depth * 14 }}
+            draggable={node.kind === 'object'}
+            onDragStart={(e) => {
+              if (node.kind !== 'object') return;
+              const ref = node.payload?.tableRef;
+              if (!ref || !node.connId) return;
+              const payload: TreeDragPayload = {
+                type: 'dbobject',
+                connId: node.connId,
+                database: ref.database,
+                schema: ref.schema,
+                name: node.label,
+                objectKind: (node.payload?.kind as TreeDragPayload['objectKind']) ?? 'table',
+              };
+              e.dataTransfer.setData(TREE_DRAG_MIME, JSON.stringify(payload));
+              e.dataTransfer.setData('text/plain', node.label);
+              e.dataTransfer.effectAllowed = 'copy';
+            }}
             onClick={() => {
               setSelected(node.id);
               if (canExpand) toggle(node);
@@ -474,7 +494,13 @@ export function ConnectionTree() {
           </div>
         )}
 
-        {isOpen && node.children?.map((c) => renderNode(c, depth + 1))}
+        {isOpen && node.children
+          ?.filter((c) => {
+            // 只过滤已加载的对象节点（表/视图/函数）；连接/库/分类不受影响
+            if (!nodeFilter.trim() || c.kind !== 'object') return true;
+            return c.label.toLowerCase().includes(nodeFilter.trim().toLowerCase());
+          })
+          .map((c) => renderNode(c, depth + 1))}
       </div>
     );
   };
@@ -531,58 +557,15 @@ export function ConnectionTree() {
         )}
       </div>
 
-      {selected && (
-        <div className="flex shrink-0 items-center gap-1 border-t border-border px-2 py-1.5">
-          {findNode(roots, selected)?.kind === 'object' && (
-            <>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-6 text-2xs"
-                onClick={() => {
-                  const node = findNode(roots, selected);
-                  if (node) openDesignerTab(node);
-                }}
-              >
-                设计表
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-6 text-2xs"
-                onClick={() => {
-                  const node = findNode(roots, selected);
-                  if (node) openTableTab(node);
-                }}
-              >
-                打开数据
-              </Button>
-            </>
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-6 text-2xs"
-            onClick={() => {
-              const node = findNode(roots, selected);
-              if (node) refreshNode(node);
-            }}
-          >
-            <RefreshCw size={11} /> 刷新节点
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="ml-auto h-6 text-2xs text-danger"
-            onClick={() => {
-              const node = findNode(roots, selected);
-              if (node?.connId) void removeConn(node.connId);
-            }}
-          >
-            <Trash2 size={11} /> 删除连接
-          </Button>
-        </div>
-      )}
+      {/* 实时过滤已展开的表/视图/函数 */}
+      <div className="shrink-0 border-t border-border px-2 py-1.5">
+        <input
+          className="input h-7 text-xs"
+          placeholder="过滤表 / 视图 / 函数…"
+          value={nodeFilter}
+          onChange={(e) => setNodeFilter(e.target.value)}
+        />
+      </div>
 
       <NewConnectionDialog
         open={showNew}
@@ -621,13 +604,3 @@ function updateNode(
   });
 }
 
-function findNode(nodes: TreeNode[], id: string): TreeNode | null {
-  for (const n of nodes) {
-    if (n.id === id) return n;
-    if (n.children) {
-      const hit = findNode(n.children, id);
-      if (hit) return hit;
-    }
-  }
-  return null;
-}

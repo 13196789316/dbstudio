@@ -24,6 +24,7 @@ import {
 } from '@codemirror/lang-sql';
 import { format as formatSql } from 'sql-formatter';
 import { resolveExecutable } from './statements';
+import { readTreeDragPayload, TREE_DRAG_MIME } from '@/lib/dragdrop';
 
 export interface EditorCatalog {
   /** schema/table → 列 */
@@ -86,6 +87,8 @@ export interface SqlEditorHandle {
   selectAll: () => void;
   getSelection: () => string;
   focus: () => void;
+  /** 在光标处插入文本（拖拽表名进来用） */
+  insert: (text: string) => void;
 }
 
 export const SqlEditor = forwardRef<SqlEditorHandle, SqlEditorProps>(function SqlEditor(
@@ -133,6 +136,16 @@ export const SqlEditor = forwardRef<SqlEditorHandle, SqlEditorProps>(function Sq
       if (!view) return '';
       const { from, to } = view.state.selection.main;
       return view.state.sliceDoc(from, to);
+    },
+    insert: (text: string) => {
+      const view = viewRef.current;
+      if (!view) return;
+      const { from, to } = view.state.selection.main;
+      view.dispatch({
+        changes: { from, to, insert: text },
+        selection: { anchor: from + text.length },
+      });
+      view.focus();
     },
     focus: () => viewRef.current?.focus(),
   }));
@@ -251,7 +264,35 @@ export const SqlEditor = forwardRef<SqlEditorHandle, SqlEditorProps>(function Sq
     });
   }, [errorLine]);
 
-  return <div ref={hostRef} className="h-full min-h-0 overflow-hidden bg-surface" />;
+  return (
+    <div
+      ref={hostRef}
+      className="h-full min-h-0 overflow-hidden bg-surface"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes(TREE_DRAG_MIME)) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+        }
+      }}
+      onDrop={(e) => {
+        const payload = readTreeDragPayload(e.dataTransfer);
+        if (!payload) return;
+        e.preventDefault();
+        e.stopPropagation(); // 别让容器再处理一次
+        const view = viewRef.current;
+        if (!view) return;
+        // 插到松手处；拿不到坐标就用光标
+        const pos =
+          view.posAtCoords({ x: e.clientX, y: e.clientY }) ??
+          view.state.selection.main.from;
+        view.dispatch({
+          changes: { from: pos, to: pos, insert: payload.name },
+          selection: { anchor: pos + payload.name.length },
+        });
+        view.focus();
+      }}
+    />
+  );
 });
 
 function makeLang(dialect: 'mysql' | 'mssql', catalog?: EditorCatalog) {

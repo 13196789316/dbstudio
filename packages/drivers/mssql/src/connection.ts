@@ -293,29 +293,32 @@ export class MssqlConnection implements Connection {
   /**
    * schema 参数 = 数据库名（spec：MSSQL 内部展开 schema）。
    * 返回的 DbObject.schema 携带真实 T-SQL schema（如 dbo）。
+   *
+   * 注意：必须查 sys.objects（含表/视图/存储过程/函数），
+   * sys.tables 只有表 —— 之前查它导致视图/函数恒为空。
    */
   async listObjects(schema: string, filter?: { kind?: string }): Promise<DbObject[]> {
     const kind = filter?.kind;
     let kindFilter = '';
-    if (kind === 'table') kindFilter = "AND t.type = 'U'";
-    else if (kind === 'view') kindFilter = "AND t.type = 'V'";
-    else if (kind === 'function') kindFilter = "AND t.type IN ('FN','IF','TF')";
-    else if (kind === 'procedure') kindFilter = "AND t.type = 'P'";
-    else kindFilter = "AND t.type IN ('U','V','P','FN','IF','TF')";
+    if (kind === 'table') kindFilter = "AND o.type = 'U'";
+    else if (kind === 'view') kindFilter = "AND o.type = 'V'";
+    else if (kind === 'function') kindFilter = "AND o.type IN ('FN','IF','TF')";
+    else if (kind === 'procedure') kindFilter = "AND o.type = 'P'";
+    else kindFilter = "AND o.type IN ('U','V','P','FN','IF','TF')";
 
     // 三部分名，避免 USE 切换破坏同连接上的其他请求
     const sql = `
       SELECT
         s.name AS schema_name,
-        t.name AS object_name,
-        t.type AS object_type,
+        o.name AS object_name,
+        o.type AS object_type,
         CAST(ep.value AS nvarchar(4000)) AS comment
-      FROM ${quote3(schema, 'sys.tables')} t
-      INNER JOIN ${quote3(schema, 'sys.schemas')} s ON t.schema_id = s.schema_id
+      FROM ${quote3(schema, 'sys.objects')} o
+      INNER JOIN ${quote3(schema, 'sys.schemas')} s ON o.schema_id = s.schema_id
       LEFT JOIN ${quote3(schema, 'sys.extended_properties')} ep
-        ON ep.major_id = t.object_id AND ep.minor_id = 0 AND ep.name = 'MS_Description'
-      WHERE 1 = 1 ${kindFilter}
-      ORDER BY s.name, t.name`;
+        ON ep.major_id = o.object_id AND ep.minor_id = 0 AND ep.name = 'MS_Description'
+      WHERE o.is_ms_shipped = 0 ${kindFilter}
+      ORDER BY s.name, o.name`;
 
     const { rows, columns } = await this.runSql(sql);
     const idx = Object.fromEntries(columns.map((c, i) => [c.colName, i]));

@@ -26,6 +26,42 @@ export interface BlobRef {
 /** 单元格传输值。bigint/decimal 以 string 传输防止精度丢失 */
 export type CellValue = string | number | boolean | null | BlobRef;
 
+/**
+ * 时间值 → 传输字符串。
+ *
+ * 数据库的 datetime/date 没有时区语义，必须保留「墙上时间」。
+ * 不用 toISOString()（会转 UTC 造成 ±时区偏移，回写时串值）。
+ * 输出 `YYYY-MM-DD HH:MM:SS[.mmm]`，两方言的 datetime 字面量都认这个格式。
+ */
+export function formatWallClock(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const base = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return d.getMilliseconds() ? `${base}.${String(d.getMilliseconds()).padStart(3, '0')}` : base;
+}
+
+/**
+ * tedious 把 DATETIME 的墙上时间构造为 UTC 分量的 Date（避免时区偏移的另一种做法），
+ * 因此必须按 UTC 分量还原，否则本地时区下会再偏移一次。
+ */
+export function formatUtcWallClock(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const base = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
+  return d.getUTCMilliseconds()
+    ? `${base}.${String(d.getUTCMilliseconds()).padStart(3, '0')}`
+    : base;
+}
+
+/**
+ * 把 ISO 形态的时间串归一为 `YYYY-MM-DD HH:MM:SS`（回写数据库时用）。
+ * `2024-01-02T03:04:05.000Z` → `2024-01-02 03:04:05`
+ */
+export function normalizeDatetimeLiteral(s: string): string {
+  return s.replace(
+    /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.\d+)?Z?$/,
+    '$1 $2'
+  );
+}
+
 export interface ColumnMeta {
   name: string;
   /** 统一类型 */

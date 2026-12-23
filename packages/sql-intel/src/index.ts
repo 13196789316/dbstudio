@@ -7,3 +7,4 @@ export * from './ddl.ts';
 export * from './plan.ts';
 export * from './erlayout.ts';
 export * from './transfer.ts';
+export * from './where.ts';

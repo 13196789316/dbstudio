@@ -108,3 +108,34 @@ test('IDENTITY_INSERT 开关', () => {
   );
   assert.match(buildIdentityInsertSql({ database: 'shop', schema: 'dbo', table: 'users' }, false), /OFF;/);
 });
+
+// —— 变更 SQL：主键定位（不叠加原值条件） ——
+import { buildChangeSql } from './changes.ts';
+
+test('UPDATE 只按主键定位，只 SET 改动列', () => {
+  const stmts = buildChangeSql('mssql', { database: 'shop', schema: 'dbo', table: 'users' }, [
+    {
+      type: 'update',
+      pk: { id: 1 },
+      original: { id: 1, name: 'old', age: 9 },
+      values: { id: 1, name: 'new', age: 9 },
+      changed: ['name'],
+    },
+  ]);
+  assert.equal(stmts.length, 1);
+  assert.equal(stmts[0].sql, "UPDATE [shop].[dbo].[users] SET [name] = N'new' WHERE [id] = 1;");
+});
+
+test('DELETE 只按主键定位', () => {
+  const stmts = buildChangeSql('mysql', { database: 'shop', table: 'users' }, [
+    { type: 'delete', pk: { id: 2 }, original: { id: 2, name: 'x' } },
+  ]);
+  assert.equal(stmts[0].sql, "DELETE FROM `shop`.`users` WHERE `id` = 2;");
+});
+
+test('INSERT 生成多列值', () => {
+  const stmts = buildChangeSql('mysql', { database: 'shop', table: 'users' }, [
+    { type: 'insert', values: { id: 3, name: 'n', age: null } },
+  ]);
+  assert.equal(stmts[0].sql, "INSERT INTO `shop`.`users` (`id`, `name`, `age`) VALUES (3, 'n', NULL);");
+});

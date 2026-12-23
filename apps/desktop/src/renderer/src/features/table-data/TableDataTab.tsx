@@ -6,13 +6,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   RefreshCw,
   Plus,
-
   CheckCircle2,
   XCircle,
   AlertTriangle,
   Loader2,
   Undo2,
-
+  Filter as FilterIcon,
+  RotateCcw,
 } from 'lucide-react';
 import { Button, cn } from '@dbstudio/ui-kit';
 import type { CellValue, ColumnInfo, ResultSetMeta, RowBatch } from '@dbstudio/shared';
@@ -20,10 +20,13 @@ import { rpc, errorMessage } from '@/lib/rpc';
 import { ResultGrid, type CellState, type RowState } from '@/features/grid/ResultGrid';
 import { useWorkspace, type TableRef } from '@/stores/workspace';
 import { ChangePreviewDialog } from './ChangePreviewDialog';
+import { FilterBar } from './FilterBar';
+import type { FilterCondition } from '@dbstudio/sql-intel';
 
 interface Props {
   connId: string;
   table: TableRef;
+  dialect: 'mssql' | 'mysql';
 }
 
 type RowKey = string;
@@ -38,7 +41,7 @@ interface TrackedRow {
 
 const PAGE_SIZE = 200;
 
-export function TableDataTab({ connId, table }: Props) {
+export function TableDataTab({ connId, table, dialect }: Props) {
   const [columns, setColumns] = useState<ColumnInfo[]>([]);
   const [meta, setMeta] = useState<ResultSetMeta | null>(null);
   const [rows, setRows] = useState<CellValue[][]>([]); // 行主序，便于编辑
@@ -46,6 +49,13 @@ export function TableDataTab({ connId, table }: Props) {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [showFilterBar, setShowFilterBar] = useState(false);
+  const [filterConds, setFilterConds] = useState<FilterCondition[]>([]);
+  const [filterExtra, setFilterExtra] = useState('');
+  const [appliedFilter, setAppliedFilter] = useState('');
+
+  /** 条件行数（按钮角标） */
+  const activeCondCount = filterConds.filter((c) => c.field && c.enabled !== false).length;
   const [changes, setChanges] = useState<Map<RowKey, TrackedRow>>(new Map());
   const [deleted, setDeleted] = useState<Map<RowKey, { original: Record<string, CellValue> }>>(new Map());
   const [showPreview, setShowPreview] = useState(false);
@@ -60,7 +70,7 @@ export function TableDataTab({ connId, table }: Props) {
   const editable = pkCols.length > 0;
 
   const load = useCallback(
-    async (p: number) => {
+    async (p: number, where: string = appliedFilter) => {
       setLoading(true);
       setError(null);
       try {
@@ -69,6 +79,7 @@ export function TableDataTab({ connId, table }: Props) {
           table,
           page: p,
           pageSize: PAGE_SIZE,
+          filter: where.trim() || undefined,
         });
         setColumns(res.columns);
         setMeta(res.meta);
@@ -88,7 +99,7 @@ export function TableDataTab({ connId, table }: Props) {
         setLoading(false);
       }
     },
-    [connId, table]
+    [connId, table, appliedFilter]
   );
 
   useEffect(() => {
@@ -114,9 +125,29 @@ export function TableDataTab({ connId, table }: Props) {
       if (colIdx < 0) return;
 
       const prev = rows[rowIdx];
+      const prevVal = prev[colIdx];
       // NULL 表示：输入 NULL 字面量即置空
       const newVal: CellValue =
         value === 'NULL' || value === '' ? null : value;
+
+      // 无实际改动 → 不进变更集（双击打开编辑又原样确认的情况）
+      const unchanged =
+        (prevVal === null && newVal === null) ||
+        (prevVal !== null && newVal !== null && String(prevVal) === String(newVal));
+      if (unchanged) {
+        // 若此前该列有改动而现在改回原值 → 从变更集里撤掉该列
+        setChanges((m) => {
+          const existing = key !== null ? m.get(key) : undefined;
+          if (!existing || existing.kind === 'inserted' || !existing.changed.has(col)) return m;
+          const next = new Map(m);
+          const changed = new Set(existing.changed);
+          changed.delete(col);
+          if (changed.size === 0) next.delete(key!);
+          else next.set(key!, { ...existing, changed });
+          return next;
+        });
+        return;
+      }
 
       // inserted 行：直接改 values
       if (key !== null && changes.get(key)?.kind === 'inserted') {
@@ -258,6 +289,31 @@ export function TableDataTab({ connId, table }: Props) {
         <Button variant="secondary" size="sm" onClick={() => void load(page)} disabled={loading}>
           <RefreshCw size={12} className={loading ? 'animate-spin' : undefined} /> 刷新
         </Button>
+
+        {/* 筛选条件条：开关 */}
+        <Button
+          variant={showFilterBar ? 'secondary' : 'ghost'}
+          size="sm"
+          title="显示/隐藏筛选条件条"
+          onClick={() => setShowFilterBar((v) => !v)}
+        >
+          <FilterIcon size={12} /> 筛选{activeCondCount > 0 ? ` (${activeCondCount})` : ''}
+        </Button>
+        {appliedFilter && (
+          <Button
+            variant="ghost"
+            size="sm"
+            title="清除筛选"
+            onClick={() => {
+              setFilterConds([]);
+              setFilterExtra('');
+              setAppliedFilter('');
+              void load(1, '');
+            }}
+          >
+            <RotateCcw size={11} /> 清除
+          </Button>
+        )}
         {editable ? (
           <>
             <Button variant="ghost" size="sm" onClick={addRow}>
@@ -343,6 +399,30 @@ export function TableDataTab({ connId, table }: Props) {
           )}
         </div>
       </div>
+
+      {/* 内联筛选条件条（不遮挡数据，方便从网格复制值粘入） */}
+      {showFilterBar && (
+        <FilterBar
+          columns={columns.map((c) => ({ name: c.name, rawType: c.rawType }))}
+          dialect={dialect}
+          conds={filterConds}
+          extra={filterExtra}
+          onChange={(conds, extra) => {
+            setFilterConds(conds);
+            setFilterExtra(extra);
+          }}
+          onApply={(where) => {
+            setAppliedFilter(where);
+            void load(1, where);
+          }}
+          onClear={() => {
+            setFilterConds([]);
+            setFilterExtra('');
+            setAppliedFilter('');
+            void load(1, '');
+          }}
+        />
+      )}
 
       {/* 提示 */}
       {notice?.kind === 'err' && (

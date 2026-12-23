@@ -6,7 +6,10 @@
   "scripts": {
     "dev": "pnpm --filter @dbstudio/desktop dev",
     "build": "pnpm --filter @dbstudio/desktop build",
-    "typecheck": "pnpm -r --filter \"./packages/*\" --filter \"./packages/drivers/*\" typecheck && pnpm --filter @dbstudio/desktop typecheck"
+    "typecheck": "pnpm -r --filter \"./packages/*\" --filter \"./packages/drivers/*\" typecheck && pnpm --filter @dbstudio/desktop typecheck",
+    "build:mac": "pnpm --filter @dbstudio/desktop build:mac",
+    "build:win": "pnpm --filter @dbstudio/desktop build:win",
+    "build:linux": "pnpm --filter @dbstudio/desktop build:linux"
   },
   "engines": {
     "node": ">=20"

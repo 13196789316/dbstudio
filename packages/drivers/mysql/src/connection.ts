@@ -35,7 +35,7 @@ import type {
   TableDetail,
   ColumnInfo,
 } from '@dbstudio/shared';
-import { convertValue, normalizeError, toColumnMeta, unifyType, type MysqlField } from './dialect.ts';
+import { convertValue, normalizeError, toColumnMeta, unifyType, lowerRows, type MysqlField } from './dialect.ts';
 
 type Rows = RowDataPacket[];
 
@@ -179,7 +179,7 @@ export class MysqlConnection implements Connection {
   /* ---------------- 元数据 ---------------- */
 
   async listDatabases(): Promise<DatabaseInfo[]> {
-    const [rows] = await this.wrap(
+    const [rowsRaw] = await this.wrap(
       this.conn.query<Rows>(
         `SELECT schema_name AS name
          FROM information_schema.schemata
@@ -187,6 +187,7 @@ export class MysqlConnection implements Connection {
          ORDER BY schema_name`
       )
     );
+    const rows = lowerRows(rowsRaw as Record<string, unknown>[]);
     return rows.map((r) => ({ name: String(r['name']) }));
   }
 
@@ -197,13 +198,29 @@ export class MysqlConnection implements Connection {
   /** schema 参数 = 数据库名 */
   async listObjects(schema: string, filter?: { kind?: string }): Promise<DbObject[]> {
     const kind = filter?.kind;
-    const types =
-      kind === 'table'
-        ? `('BASE TABLE')`
-        : kind === 'view'
-          ? `('VIEW')`
-          : `('BASE TABLE','VIEW')`;
-    const [rows] = await this.wrap(
+
+    // 函数/存储过程在 information_schema.routines，不在 tables
+    if (kind === 'function' || kind === 'procedure') {
+      const [rowsRaw] = await this.wrap(
+        this.conn.query<Rows>(
+          `SELECT routine_schema, routine_name, routine_type, routine_comment
+           FROM information_schema.routines
+           WHERE routine_schema = ? AND routine_type = ?
+           ORDER BY routine_name`,
+          [schema, kind === 'function' ? 'FUNCTION' : 'PROCEDURE']
+        )
+      );
+      const rows = lowerRows(rowsRaw as Record<string, unknown>[]);
+      return rows.map((r) => ({
+        name: String(r['routine_name']),
+        schema: String(r['routine_schema']),
+        kind: kind === 'function' ? ('function' as const) : ('procedure' as const),
+        comment: r['routine_comment'] ? String(r['routine_comment']) : undefined,
+      }));
+    }
+
+    const types = kind === 'table' ? `('BASE TABLE')` : kind === 'view' ? `('VIEW')` : `('BASE TABLE','VIEW')`;
+    const [rowsRaw] = await this.wrap(
       this.conn.query<Rows>(
         `SELECT table_schema, table_name, table_type, table_comment
          FROM information_schema.tables
@@ -212,6 +229,7 @@ export class MysqlConnection implements Connection {
         [schema]
       )
     );
+    const rows = lowerRows(rowsRaw as Record<string, unknown>[]);
     return rows.map((r) => ({
       name: String(r['table_name']),
       schema: String(r['table_schema']),
@@ -221,7 +239,7 @@ export class MysqlConnection implements Connection {
   }
 
   async describeTable(schema: string, table: string): Promise<TableDetail> {
-    const [colRows] = await this.wrap(
+    const [colRowsRaw] = await this.wrap(
       this.conn.query<Rows>(
         `SELECT column_name, data_type, column_type, is_nullable, column_default,
                 column_key, extra, column_comment, ordinal_position,
@@ -232,6 +250,7 @@ export class MysqlConnection implements Connection {
         [schema, table]
       )
     );
+    const colRows = lowerRows(colRowsRaw as Record<string, unknown>[]);
 
     const columns: ColumnInfo[] = colRows.map((r) => ({
       name: String(r['column_name']),
@@ -247,7 +266,7 @@ export class MysqlConnection implements Connection {
       position: Number(r['ordinal_position']),
     }));
 
-    const [idxRows] = await this.wrap(
+    const [idxRowsRaw] = await this.wrap(
       this.conn.query<Rows>(
         `SELECT index_name, non_unique, seq_in_index, column_name
          FROM information_schema.statistics
@@ -256,6 +275,7 @@ export class MysqlConnection implements Connection {
         [schema, table]
       )
     );
+    const idxRows = lowerRows(idxRowsRaw as Record<string, unknown>[]);
     const indexMap = new Map<string, IndexInfo>();
     for (const r of idxRows) {
       const name = String(r['index_name']);
@@ -286,7 +306,7 @@ export class MysqlConnection implements Connection {
 
   /** ER 图用：库内全部外键 */
   async listForeignKeys(database: string): Promise<ForeignKeyInfo[]> {
-    const [rows] = await this.wrap(
+    const [rowsRaw] = await this.wrap(
       this.conn.query<Rows>(
         `SELECT constraint_name, table_schema, table_name, column_name,
                 referenced_table_name, referenced_column_name
@@ -296,6 +316,7 @@ export class MysqlConnection implements Connection {
         [database]
       )
     );
+    const rows = lowerRows(rowsRaw as Record<string, unknown>[]);
     const map = new Map<string, ForeignKeyInfo>();
     for (const r of rows) {
       const name = String(r['constraint_name']);
@@ -325,7 +346,7 @@ export class MysqlConnection implements Connection {
   ): Promise<{ schema: string; table: string; columns: ColumnInfo[] }[]> {
     if (tables.length === 0) return [];
     const inList = tables.map(() => '?').join(',');
-    const [rows] = await this.wrap(
+    const [rowsRaw] = await this.wrap(
       this.conn.query<Rows>(
         `SELECT table_schema, table_name, column_name, column_type, data_type,
                 is_nullable, column_key, extra, ordinal_position
@@ -335,6 +356,7 @@ export class MysqlConnection implements Connection {
         [database, ...tables]
       )
     );
+    const rows = lowerRows(rowsRaw as Record<string, unknown>[]);
     const byTable = new Map<string, { schema: string; table: string; columns: ColumnInfo[] }>();
     for (const r of rows) {
       const table = String(r['table_name']);
@@ -523,9 +545,13 @@ export async function connectMysql(
       bigNumberStrings: true,
       decimalNumbers: false,
       charset: config.options?.charset ?? 'utf8mb4',
-      dateStrings: false,
+      // 时间列以字符串原样返回，避免 Date 构造/时区转换造成串值
+      dateStrings: true,
       multipleStatements: true,
       connectTimeout: 10_000,
+      // MySQL 8 默认 caching_sha2_password：非 TLS 下需允许取服务端公钥
+      // （与本工具「老环境默认可用」策略一致，等价于 Navicat 的默认行为）
+      allowPublicKeyRetrieval: true,
       ssl:
         config.ssl && config.ssl.mode !== 'disable' ? { rejectUnauthorized: false } : undefined,
     })

@@ -43,6 +43,7 @@ export function ChangePreviewDialog({
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState(false);
   const [conflicts, setConflicts] = useState<string[]>([]);
+  const [confirmed, setConfirmed] = useState(false);
 
   // 打开时生成预览 SQL（dryRun）
   useEffect(() => {
@@ -50,6 +51,7 @@ export function ChangePreviewDialog({
     let alive = true;
     setLoading(true);
     setConflicts([]);
+    setConfirmed(false);
     (async () => {
       try {
         const payload = buildPayload(changes, deleted, pkCols);
@@ -133,7 +135,8 @@ export function ChangePreviewDialog({
                 <AlertTriangle size={11} className="mt-0.5 shrink-0" />
                 <span>
                   以下语句将在<strong>单个事务</strong>内执行，任一失败整体回滚。
-                  UPDATE / DELETE 带乐观锁（主键 + 改动列原值匹配），影响行数为 0 表示数据已被他人修改。
+                  UPDATE / DELETE 按<strong>主键</strong>定位，只更新明确修改的列；
+                  影响行数为 0 表示该行已被删除或不存在。
                 </span>
               </div>
               {statements.map((s, i) => (
@@ -153,7 +156,7 @@ export function ChangePreviewDialog({
         {conflicts.length > 0 && (
           <div className="border-t border-warning/30 bg-warning/5 px-4 py-2 text-2xs text-warning">
             <div className="flex items-center gap-1">
-              <AlertTriangle size={11} /> {conflicts.length} 条语句影响行数为 0（乐观锁冲突）：
+              <AlertTriangle size={11} /> {conflicts.length} 条语句影响行数为 0（目标行可能已被删除）：
             </div>
             <ul className="mt-1 list-inside list-disc opacity-80">
               {conflicts.map((c, i) => (
@@ -163,14 +166,23 @@ export function ChangePreviewDialog({
           </div>
         )}
 
-        <div className="flex items-center justify-end gap-2 border-t border-border px-4 py-3">
-          <span className="mr-auto text-2xs text-fg-subtle">
+        <div className="flex items-center gap-2 border-t border-border px-4 py-3">
+          <label className="flex cursor-pointer items-center gap-1.5 text-2xs text-fg-muted">
+            <input
+              type="checkbox"
+              className="accent-accent"
+              checked={confirmed}
+              onChange={(e) => setConfirmed(e.target.checked)}
+            />
+            我已核对上述 SQL，确认写入数据库
+          </label>
+          <span className="ml-auto text-2xs text-fg-subtle">
             {changes.length} 处修改 · {deleted.length} 行删除
           </span>
           <Button variant="outline" size="sm" onClick={onClose} disabled={applying}>
             取消
           </Button>
-          <Button size="sm" onClick={() => void apply()} disabled={applying || loading || statements.length === 0}>
+          <Button size="sm" onClick={() => void apply()} disabled={applying || loading || statements.length === 0 || !confirmed}>
             {applying ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}
             确认执行
           </Button>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { Button, cn } from '@dbstudio/ui-kit';
 import type { ConnConfig, DbType } from '@dbstudio/shared';
@@ -28,6 +28,22 @@ export function NewConnectionDialog({ open, onClose, onSaved, editing }: Props) 
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // 表单回填：useState 初值只在挂载时生效，
+  // 编辑态（editing 变化 / 打开）必须同步一次
+  useEffect(() => {
+    if (!open) return;
+    setType(editing?.type ?? 'mssql');
+    setName(editing?.name ?? '');
+    setHost(editing?.host ?? 'localhost');
+    setPort(editing?.port ?? defaultPort(editing?.type ?? 'mssql'));
+    setUser(editing?.user ?? '');
+    setPassword('');
+    setDatabase(editing?.database ?? '');
+    setReadOnly(editing?.readOnly ?? false);
+    setTestResult(null);
+    setError(null);
+  }, [open, editing]);
 
   if (!open) return null;
 

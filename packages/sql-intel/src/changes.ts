@@ -44,19 +44,21 @@ function selectExpr(d: Dialect, c: ColumnInfo): string {
 }
 
 /**
- * 表浏览 SELECT：列清单 + 精度规避 + 可选排序。
+ * 表浏览 SELECT：列清单 + 精度规避 + 可选筛选 + 可选排序。
  * 分页由 planMssqlPaging / planMysqlPaging 包裹（DbHost 层做）。
  */
 export function buildTableSelect(
   d: Dialect,
   t: TableRef,
   columns: ColumnInfo[],
-  orderBy?: string
+  orderBy?: string,
+  where?: string
 ): string {
   const cols = columns.map((c) => selectExpr(d, c)).join(', ');
   const order = orderBy ?? (columns.find((c) => c.isPrimaryKey)?.name ?? columns[0]?.name);
   const orderExpr = order ? `${q(d, order)} ASC` : '(SELECT NULL)';
-  return `SELECT ${cols} FROM ${qualify(d, t)} ORDER BY ${orderExpr}`;
+  const whereClause = where && where.trim() ? ` WHERE ${where.trim().replace(/^WHERE\s+/i, '')}` : '';
+  return `SELECT ${cols} FROM ${qualify(d, t)}${whereClause} ORDER BY ${orderExpr}`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -114,13 +116,10 @@ export function buildChangeSql(
       const sets = (ch.changed ?? Object.keys(ch.values))
         .map((k) => `${q(d, k)} = ${l(ch.values![k])}`)
         .join(', ');
-      // 乐观锁：PK + 改动列的原值
+      // 定位条件：有主键优先按主键（只更新明确修改的列）
       const where: string[] = [];
       for (const [k, v] of Object.entries(ch.pk)) {
         where.push(`${q(d, k)} = ${l(v)}`);
-      }
-      for (const k of ch.changed ?? []) {
-        where.push(`${q(d, k)} = ${l(ch.original[k])}`);
       }
       out.push({
         sql: `UPDATE ${target} SET ${sets} WHERE ${where.join(' AND ')};`,

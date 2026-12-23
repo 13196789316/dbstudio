@@ -6,3 +6,9 @@ release/
 .DS_Store
 .vite/
 *.local
+
+# 签名凭据 —— 永不入库
+certs/
+*.p12
+*.p8
+*.provisionprofile
