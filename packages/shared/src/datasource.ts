@@ -111,6 +111,34 @@ export interface TableDetail {
   charset?: string;
 }
 
+/* ---------------- ER 图（P2） ---------------- */
+
+export interface ForeignKeyInfo {
+  name: string;
+  /** 外键所在表 */
+  fromSchema?: string;
+  fromTable: string;
+  fromColumns: string[];
+  /** 被引用表（主键/唯一键一侧） */
+  toSchema?: string;
+  toTable: string;
+  toColumns: string[];
+}
+
+export interface ErTable {
+  name: string;
+  schema?: string;
+  columns: { name: string; type: string; pk: boolean }[];
+}
+
+export interface ErGraph {
+  database: string;
+  tables: ErTable[];
+  relations: ForeignKeyInfo[];
+  /** 因数量上限被省略的表数 */
+  omitted: number;
+}
+
 export function defaultPort(type: DbType): number {
   switch (type) {
     case 'mssql':

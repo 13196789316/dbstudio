@@ -25,6 +25,7 @@ import type {
   DatabaseInfo,
   DbObject,
   ExecResult,
+  ForeignKeyInfo,
   IndexInfo,
   PlanNode,
   QueryRequest,
@@ -281,6 +282,78 @@ export class MysqlConnection implements Connection {
 
   async loadCompletionCatalog(): Promise<never> {
     throw notImplemented('loadCompletionCatalog');
+  }
+
+  /** ER 图用：库内全部外键 */
+  async listForeignKeys(database: string): Promise<ForeignKeyInfo[]> {
+    const [rows] = await this.wrap(
+      this.conn.query<Rows>(
+        `SELECT constraint_name, table_schema, table_name, column_name,
+                referenced_table_name, referenced_column_name
+         FROM information_schema.key_column_usage
+         WHERE table_schema = ? AND referenced_table_name IS NOT NULL
+         ORDER BY constraint_name, ordinal_position`,
+        [database]
+      )
+    );
+    const map = new Map<string, ForeignKeyInfo>();
+    for (const r of rows) {
+      const name = String(r['constraint_name']);
+      let e = map.get(name);
+      if (!e) {
+        e = {
+          name,
+          fromSchema: String(r['table_schema']),
+          fromTable: String(r['table_name']),
+          fromColumns: [],
+          toSchema: database,
+          toTable: String(r['referenced_table_name']),
+          toColumns: [],
+        };
+        map.set(name, e);
+      }
+      e.fromColumns.push(String(r['column_name']));
+      e.toColumns.push(String(r['referenced_column_name']));
+    }
+    return [...map.values()];
+  }
+
+  /** ER 图用：批量取多表的列 */
+  async listColumns(
+    database: string,
+    tables: string[]
+  ): Promise<{ schema: string; table: string; columns: ColumnInfo[] }[]> {
+    if (tables.length === 0) return [];
+    const inList = tables.map(() => '?').join(',');
+    const [rows] = await this.wrap(
+      this.conn.query<Rows>(
+        `SELECT table_schema, table_name, column_name, column_type, data_type,
+                is_nullable, column_key, extra, ordinal_position
+         FROM information_schema.columns
+         WHERE table_schema = ? AND table_name IN (${inList})
+         ORDER BY table_name, ordinal_position`,
+        [database, ...tables]
+      )
+    );
+    const byTable = new Map<string, { schema: string; table: string; columns: ColumnInfo[] }>();
+    for (const r of rows) {
+      const table = String(r['table_name']);
+      let e = byTable.get(table);
+      if (!e) {
+        e = { schema: String(r['table_schema']), table, columns: [] };
+        byTable.set(table, e);
+      }
+      e.columns.push({
+        name: String(r['column_name']),
+        dataType: String(r['data_type']),
+        rawType: String(r['column_type']),
+        nullable: String(r['is_nullable']) === 'YES',
+        isPrimaryKey: String(r['column_key']) === 'PRI',
+        isAutoIncrement: String(r['extra'] ?? '').includes('auto_increment'),
+        position: Number(r['ordinal_position']),
+      });
+    }
+    return [...byTable.values()];
   }
 
   /* ---------------- 查询 ---------------- */

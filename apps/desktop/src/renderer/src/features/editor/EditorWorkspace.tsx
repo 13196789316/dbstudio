@@ -30,6 +30,7 @@ import type { PlanNode } from '@dbstudio/shared';
 import { ExportDialog } from '@/features/export/ExportDialog';
 import { TableDataTab } from '@/features/table-data/TableDataTab';
 import { TableDesigner } from '@/features/table-designer/TableDesigner';
+import { ErDiagram } from '@/features/er/ErDiagram';
 
 type ResultTab = 'result' | 'message' | 'plan';
 
@@ -255,7 +256,13 @@ export function EditorWorkspace() {
         ))}
       </div>
 
-      {active && active.kind === 'designer' && active.table && active.connId ? (
+      {active && active.kind === 'er' && active.database && active.connId ? (
+        <ErDiagram
+          connId={active.connId}
+          database={active.database}
+          tables={active.erTables}
+        />
+      ) : active && active.kind === 'designer' && active.table && active.connId ? (
         <TableDesigner connId={active.connId} table={active.table} />
       ) : active && active.kind === 'table' && active.table && active.connId ? (
         <TableDataTab connId={active.connId} table={active.table} />

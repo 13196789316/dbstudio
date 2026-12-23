@@ -98,6 +98,19 @@ export interface RpcContract {
     result: TableDetail;
   };
 
+  /* ER 图 */
+  'meta.erGraph': {
+    params: {
+      connId: string;
+      database: string;
+      /** 只取这些表；不传则按外键相关性自动选取 */
+      tables?: string[];
+      /** 表数量上限（默认 40） */
+      limit?: number;
+    };
+    result: import('./datasource.ts').ErGraph;
+  };
+
   /* 查询 */
   'db.query': { params: { connId: string; req: QueryRequest }; result: QueryStreamResult };
   'db.execute': {
@@ -220,6 +233,12 @@ export const RpcParamSchemas: { [M in RpcMethod]?: z.ZodTypeAny } = {
     schema: z.string().min(1),
     table: z.string().min(1),
   }),
+  'meta.erGraph': z.object({
+    connId: z.string().min(1),
+    database: z.string().min(1),
+    tables: z.array(z.string()).optional(),
+    limit: z.number().int().positive().max(500).optional(),
+  }),
   'db.query': z.object({
     connId: z.string().min(1),
     req: z.object({
@@ -321,6 +340,7 @@ const DBHOST_METHODS: ReadonlySet<string> = new Set([
   'meta.databases',
   'meta.objects',
   'meta.tableDetail',
+  'meta.erGraph',
   'db.query',
   'db.execute',
   'db.cancel',

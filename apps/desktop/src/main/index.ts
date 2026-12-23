@@ -245,6 +245,33 @@ app.whenReady().then(() => {
             );
           }
 
+          // ER 图元数据：表 + 外键
+          try {
+            const er = await ipc.callRpc('meta.erGraph', {
+              connId,
+              database: t.database ?? 'master',
+              limit: 40,
+            });
+            if (er.ok) {
+              const g = er.result as {
+                tables: { name: string; columns: unknown[] }[];
+                relations: { fromTable: string; toTable: string; fromColumns: string[] }[];
+                omitted: number;
+              };
+              const sample = g.relations
+                .slice(0, 2)
+                .map((r) => `${r.fromTable}(${r.fromColumns.join('+')})→${r.toTable}`)
+                .join(' | ');
+              console.log(
+                `[e2e] ${t.name}: erGraph → ${g.tables.length} 表 / ${g.relations.length} 外键 / 省略 ${g.omitted} :: ${sample || '（无外键）'}`
+              );
+            } else {
+              console.error(`[e2e] ${t.name}: erGraph FAILED`, er.error.message);
+            }
+          } catch (e) {
+            console.error(`[e2e] ${t.name}: erGraph EXCEPTION`, e);
+          }
+
           // 执行计划（预估，不执行查询）
           try {
             const plan = await ipc.callRpc('db.explain', {

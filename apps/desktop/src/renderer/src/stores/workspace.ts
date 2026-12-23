@@ -9,7 +9,7 @@ export interface TableRef {
 export interface EditorTab {
   id: string;
   title: string;
-  kind: 'query' | 'table' | 'designer';
+  kind: 'query' | 'table' | 'designer' | 'er';
   connId?: string;
   sql: string;
   dirty: boolean;
@@ -17,6 +17,8 @@ export interface EditorTab {
   table?: TableRef;
   /** 查询窗口当前激活的数据库（顶部下拉，SQL 里不写 USE） */
   database?: string;
+  /** kind === 'er' 时只画这些表（不传则自动选取） */
+  erTables?: string[];
 }
 
 interface WorkspaceState {

@@ -82,6 +82,14 @@ export interface Connection {
   listObjects(schema: string, filter?: { kind?: string }): Promise<DbObject[]>;
   describeTable(schema: string, table: string): Promise<TableDetail>;
 
+  /** ER 图用：库内全部外键关系 */
+  listForeignKeys(database: string): Promise<import('@dbstudio/shared').ForeignKeyInfo[]>;
+  /** ER 图用：批量取多表的列（一次查询，避免 N 次往返） */
+  listColumns(
+    database: string,
+    tables: string[]
+  ): Promise<{ schema: string; table: string; columns: import('@dbstudio/shared').ColumnInfo[] }[]>;
+
   cancel(handle: QueryHandle): Promise<void>;
   ping(): Promise<number>;
   close(): Promise<void>;

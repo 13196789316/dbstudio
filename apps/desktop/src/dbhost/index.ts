@@ -108,6 +108,60 @@ async function dispatch(
       return await c.describeTable(String(p['schema']), String(p['table']));
     }
 
+    case 'meta.erGraph': {
+      const c = await requireSession(connConfig);
+      const database = String(p['database']);
+      const limit = Number(p['limit'] ?? 40);
+      const explicit = p['tables'] as string[] | undefined;
+
+      // 注意：同一连接上必须串行发请求（tedious/mysql2 单连接同时只允许一个请求）
+      const objects = await c.listObjects(database, { kind: 'table' });
+      const relations = await c.listForeignKeys(database);
+      const allTables = objects.map((o) => o.name);
+
+      // 表集合：显式指定（扩一跳关联）> 外键相关的优先 > 其余按字母序补齐
+      let selected: string[];
+      if (explicit && explicit.length > 0) {
+        const seed = new Set(explicit.filter((t) => allTables.includes(t)));
+        // 扩一跳：把关联表也带上，孤零零一个表的 ER 图没有意义
+        for (const r of relations) {
+          if (seed.has(r.fromTable)) seed.add(r.toTable);
+          if (seed.has(r.toTable)) seed.add(r.fromTable);
+        }
+        selected = allTables.filter((t) => seed.has(t)).slice(0, limit);
+      } else {
+        const related = new Set<string>();
+        for (const r of relations) {
+          related.add(r.fromTable);
+          related.add(r.toTable);
+        }
+        const relatedList = allTables.filter((t) => related.has(t));
+        const rest = allTables.filter((t) => !related.has(t));
+        selected = [...relatedList, ...rest].slice(0, limit);
+      }
+      const selectedSet = new Set(selected);
+
+      const cols = await c.listColumns(database, selected);
+      const tables = cols.map((t) => ({
+        name: t.table,
+        schema: t.schema,
+        columns: t.columns.map((col) => ({
+          name: col.name,
+          type: col.rawType ?? col.dataType,
+          pk: col.isPrimaryKey,
+        })),
+      }));
+
+      return {
+        database,
+        tables,
+        relations: relations.filter(
+          (r) => selectedSet.has(r.fromTable) && selectedSet.has(r.toTable)
+        ),
+        omitted: Math.max(0, allTables.length - selected.length),
+      };
+    }
+
     case 'db.execute': {
       const c = await requireSession(connConfig);
       return await c.execute(

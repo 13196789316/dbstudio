@@ -25,6 +25,7 @@ import type {
   DatabaseInfo,
   DbObject,
   ExecResult,
+  ForeignKeyInfo,
   PlanNode,
   QueryRequest,
   RowBatch,
@@ -430,6 +431,112 @@ export class MssqlConnection implements Connection {
 
   async loadCompletionCatalog(): Promise<never> {
     throw notImplemented('loadCompletionCatalog');
+  }
+
+  /** ER 图用：库内全部外键（一次查询，按约束聚合列） */
+  async listForeignKeys(database: string): Promise<ForeignKeyInfo[]> {
+    const sql = `
+      SELECT
+        fk.name AS fk_name,
+        sch_p.name AS from_schema, tp.name AS from_table,
+        sch_r.name AS to_schema, tr.name AS to_table,
+        cp.name AS from_column, cr.name AS to_column
+      FROM ${quote3(database, 'sys.foreign_keys')} fk
+      INNER JOIN ${quote3(database, 'sys.foreign_key_columns')} fkc
+        ON fk.object_id = fkc.constraint_object_id
+      INNER JOIN ${quote3(database, 'sys.tables')} tp ON fkc.parent_object_id = tp.object_id
+      INNER JOIN ${quote3(database, 'sys.schemas')} sch_p ON tp.schema_id = sch_p.schema_id
+      INNER JOIN ${quote3(database, 'sys.columns')} cp
+        ON fkc.parent_object_id = cp.object_id AND fkc.parent_column_id = cp.column_id
+      INNER JOIN ${quote3(database, 'sys.tables')} tr ON fkc.referenced_object_id = tr.object_id
+      INNER JOIN ${quote3(database, 'sys.schemas')} sch_r ON tr.schema_id = sch_r.schema_id
+      INNER JOIN ${quote3(database, 'sys.columns')} cr
+        ON fkc.referenced_object_id = cr.object_id AND fkc.referenced_column_id = cr.column_id
+      ORDER BY fk.name, fkc.constraint_column_id`;
+
+    const { rows, columns } = await this.runSql(sql);
+    const idx = Object.fromEntries(columns.map((c, i) => [c.colName, i]));
+    const map = new Map<string, ForeignKeyInfo>();
+    for (const r of rows) {
+      const name = String(r[idx['fk_name']]);
+      let e = map.get(name);
+      if (!e) {
+        e = {
+          name,
+          fromSchema: String(r[idx['from_schema']]),
+          fromTable: String(r[idx['from_table']]),
+          fromColumns: [],
+          toSchema: String(r[idx['to_schema']]),
+          toTable: String(r[idx['to_table']]),
+          toColumns: [],
+        };
+        map.set(name, e);
+      }
+      e.fromColumns.push(String(r[idx['from_column']]));
+      e.toColumns.push(String(r[idx['to_column']]));
+    }
+    return [...map.values()];
+  }
+
+  /** ER 图用：批量取多表的列（一次查询） */
+  async listColumns(
+    database: string,
+    tables: string[]
+  ): Promise<{ schema: string; table: string; columns: ColumnInfo[] }[]> {
+    if (tables.length === 0) return [];
+    const inList = tables.map((t) => `'${escapeSqlLiteral(t)}'`).join(',');
+    const sql = `
+      SELECT
+        s.name AS schema_name, t.name AS table_name, c.name AS column_name,
+        ty.name AS type_name, c.max_length, c.precision, c.scale,
+        c.is_nullable, c.is_identity, c.column_id,
+        CASE WHEN pk.column_id IS NOT NULL THEN 1 ELSE 0 END AS is_pk
+      FROM ${quote3(database, 'sys.tables')} t
+      INNER JOIN ${quote3(database, 'sys.schemas')} s ON t.schema_id = s.schema_id
+      INNER JOIN ${quote3(database, 'sys.columns')} c ON t.object_id = c.object_id
+      INNER JOIN ${quote3(database, 'sys.types')} ty ON c.user_type_id = ty.user_type_id
+      LEFT JOIN (
+        SELECT ic.object_id, ic.column_id
+        FROM ${quote3(database, 'sys.indexes')} i
+        INNER JOIN ${quote3(database, 'sys.index_columns')} ic
+          ON i.object_id = ic.object_id AND i.index_id = ic.index_id
+        WHERE i.is_primary_key = 1
+      ) pk ON pk.object_id = t.object_id AND pk.column_id = c.column_id
+      WHERE t.name IN (${inList})
+      ORDER BY t.name, c.column_id`;
+
+    const { rows, columns } = await this.runSql(sql);
+    const idx = Object.fromEntries(columns.map((c, i) => [c.colName, i]));
+    const byTable = new Map<string, { schema: string; table: string; columns: ColumnInfo[] }>();
+    for (const r of rows) {
+      const table = String(r[idx['table_name']]);
+      let e = byTable.get(table);
+      if (!e) {
+        e = { schema: String(r[idx['schema_name']]), table, columns: [] };
+        byTable.set(table, e);
+      }
+      const typeName = String(r[idx['type_name']]);
+      const maxLen = Number(r[idx['max_length']] ?? 0);
+      const prec = r[idx['precision']] != null ? Number(r[idx['precision']]) : undefined;
+      const scale = r[idx['scale']] != null ? Number(r[idx['scale']]) : undefined;
+      e.columns.push({
+        name: String(r[idx['column_name']]),
+        dataType: typeName,
+        rawType:
+          ['varchar', 'nvarchar', 'char', 'nchar', 'varbinary', 'binary'].includes(typeName)
+            ? `${typeName}(${maxLen === -1 ? 'max' : typeName.startsWith('n') ? maxLen / 2 : maxLen})`
+            : ['decimal', 'numeric'].includes(typeName)
+              ? `${typeName}(${prec},${scale})`
+              : typeName,
+        nullable: Number(r[idx['is_nullable']]) === 1,
+        isPrimaryKey: Number(r[idx['is_pk']]) === 1,
+        isAutoIncrement: Number(r[idx['is_identity']]) === 1,
+        precision: prec,
+        scale,
+        position: Number(r[idx['column_id']]),
+      });
+    }
+    return [...byTable.values()];
   }
 
   /* ---------------- 查询 ---------------- */

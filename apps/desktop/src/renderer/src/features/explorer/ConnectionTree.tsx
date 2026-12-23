@@ -17,6 +17,7 @@ import {
   FileText,
   Pencil,
   Copy,
+  Share2,
 } from 'lucide-react';
 import { Button, cn, ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut } from '@dbstudio/ui-kit';
 import type { ConnConfig, DatabaseInfo, DbObject } from '@dbstudio/shared';
@@ -215,6 +216,25 @@ export function ConnectionTree() {
     });
   };
 
+  /** 打开 ER 图 Tab */
+  const openErTab = (node: TreeNode, tables?: string[]) => {
+    if (!node.connId) return;
+    // 数据库节点自己就是库名；表节点取 tableRef.database
+    const database =
+      node.kind === 'database' ? node.label : node.payload?.tableRef?.database;
+    if (!database) return;
+    const suffix = tables ? `(${tables[0]})` : '';
+    useWorkspace.getState().openTab({
+      id: `er-${node.connId}-${database}-${tables?.join(',') ?? 'all'}`,
+      title: `ER: ${database}${suffix}`,
+      kind: 'er',
+      connId: node.connId,
+      database,
+      sql: '',
+      erTables: tables,
+    });
+  };
+
   /**
    * 新建查询（绑定连接 + 数据库上下文）。
    * 不在 SQL 里写 USE 语句 —— 数据库由查询窗口顶部的下拉控制。
@@ -289,6 +309,9 @@ export function ConnectionTree() {
           <FileText size={12} /> 新建查询
           <ContextMenuShortcut>⌘N</ContextMenuShortcut>
         </ContextMenuItem>
+        <ContextMenuItem onSelect={() => openErTab(node)}>
+          <Share2 size={12} /> 生成 ER 图
+        </ContextMenuItem>
         <ContextMenuItem onSelect={() => copyText(node.label)}>
           <Copy size={12} /> 复制库名
         </ContextMenuItem>
@@ -314,6 +337,9 @@ export function ConnectionTree() {
         </ContextMenuItem>
         <ContextMenuItem onSelect={() => openDesignerTab(node)}>
           <Pencil size={12} /> 设计表
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => openErTab(node, ref ? [ref.table] : undefined)}>
+          <Share2 size={12} /> ER 图（含关联表）
         </ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem onSelect={() => ref && copyText(ref.table)}>
