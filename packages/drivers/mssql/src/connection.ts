@@ -433,11 +433,45 @@ export class MssqlConnection implements Connection {
     const pkCols = new Set(pkRes.rows.map((r) => String(r[0])));
     for (const c of cols) if (pkCols.has(c.name)) c.isPrimaryKey = true;
 
+    // 表/视图注释（MS_Description 扩展属性）
+    const commentSql = `
+      SELECT CAST(ep.value AS nvarchar(4000)) AS comment
+      FROM ${quote3(db, 'sys.extended_properties')} ep
+      INNER JOIN ${quote3(db, 'sys.objects')} o ON ep.major_id = o.object_id
+      INNER JOIN ${quote3(db, 'sys.schemas')} s ON o.schema_id = s.schema_id
+      WHERE ep.minor_id = 0 AND ep.name = 'MS_Description'
+        AND s.name = '${escapeSqlLiteral(tschema)}' AND o.name = '${escapeSqlLiteral(tname)}'`;
+    const tcRes = await this.runSql(commentSql);
+    const tableComment =
+      tcRes.rows.length > 0 && tcRes.rows[0][0] != null ? String(tcRes.rows[0][0]) : undefined;
+
+    // 列注释
+    const colCommentSql = `
+      SELECT c.name AS column_name, CAST(ep.value AS nvarchar(4000)) AS comment
+      FROM ${quote3(db, 'sys.columns')} c
+      INNER JOIN ${quote3(db, 'sys.objects')} o ON c.object_id = o.object_id
+      INNER JOIN ${quote3(db, 'sys.schemas')} s ON o.schema_id = s.schema_id
+      LEFT JOIN ${quote3(db, 'sys.extended_properties')} ep
+        ON ep.major_id = o.object_id AND ep.minor_id = c.column_id AND ep.name = 'MS_Description'
+      WHERE s.name = '${escapeSqlLiteral(tschema)}' AND o.name = '${escapeSqlLiteral(tname)}'`;
+    const ccRes = await this.runSql(colCommentSql);
+    const ccIdx = Object.fromEntries(ccRes.columns.map((c, i) => [c.colName, i]));
+    const colCommentMap = new Map<string, string>();
+    for (const r of ccRes.rows) {
+      const v = r[ccIdx['comment']];
+      if (v != null) colCommentMap.set(String(r[ccIdx['column_name']]), String(v));
+    }
+    for (const c of cols) {
+      const cm = colCommentMap.get(c.name);
+      if (cm) c.comment = cm;
+    }
+
     return {
       schema: tschema,
       table: tname,
       columns: cols,
       indexes: [...indexMap.values()],
+      comment: tableComment,
     };
   }
 
@@ -483,12 +517,16 @@ export class MssqlConnection implements Connection {
       isPrimaryKey: c.isPrimaryKey,
       isAutoIncrement: c.isAutoIncrement,
     }));
-    const stmt = generateCreateTable(
-      { columns, primaryKey: detail.columns.filter((c) => c.isPrimaryKey).map((c) => c.name) },
+    const stmts = generateCreateTable(
+      {
+        columns,
+        primaryKey: detail.columns.filter((c) => c.isPrimaryKey).map((c) => c.name),
+        comment: detail.comment,
+      },
       'mssql',
       { database: schema, schema: tschema, table: tname }
     );
-    return { ddl: stmt.sql, source: 'generated' };
+    return { ddl: stmts.map((s) => s.sql).join('\n'), source: 'generated' };
   }
 
   async listForeignKeys(database: string): Promise<ForeignKeyInfo[]> {

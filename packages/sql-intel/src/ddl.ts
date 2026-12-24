@@ -36,7 +36,9 @@ export type DdlOp =
   | { kind: 'dropColumn'; name: string; before: ColumnDef }
   | { kind: 'alterColumn'; before: ColumnDef; after: ColumnDef }
   | { kind: 'renameColumn'; from: string; to: string }
-  | { kind: 'setPrimaryKey'; before: string[]; after: string[] };
+  | { kind: 'setPrimaryKey'; before: string[]; after: string[] }
+  | { kind: 'setTableComment'; before?: string; after?: string }
+  | { kind: 'setColumnComment'; name: string; before?: string; after?: string; /** MySQL MODIFY 需重述完整列定义 */ column: ColumnDef };
 
 export interface DdlStatement {
   sql: string;
@@ -200,6 +202,25 @@ export function diffTable(before: TableDef, after: TableDef): DdlOp[] {
     ops.push({ kind: 'setPrimaryKey', before: before.primaryKey, after: after.primaryKey });
   }
 
+  // 表注释
+  if ((before.comment ?? '') !== (after.comment ?? '')) {
+    ops.push({ kind: 'setTableComment', before: before.comment, after: after.comment });
+  }
+
+  // 列注释（存量列；新列注释随 addColumn/建表走）
+  for (const c of after.columns) {
+    const origin = c.renamedFrom ? beforeMap.get(c.renamedFrom) : beforeMap.get(c.name);
+    if (origin && (origin.comment ?? '') !== (c.comment ?? '')) {
+      ops.push({
+        kind: 'setColumnComment',
+        name: c.name,
+        before: origin.comment,
+        after: c.comment,
+        column: c,
+      });
+    }
+  }
+
   return ops;
 }
 
@@ -239,7 +260,65 @@ function colSpec(d: Dialect, c: ColumnDef): string {
   if (c.defaultValue != null && c.defaultValue !== '' && !c.autoIncrement) {
     parts.push(`DEFAULT ${c.defaultValue}`);
   }
+  // MySQL 列注释内联在列定义里
+  if (d === 'mysql' && c.comment != null && c.comment !== '') {
+    parts.push(`COMMENT '${c.comment.replace(/\\/g, '\\\\').replace(/'/g, "''")}'`);
+  }
   return parts.join(' ');
+}
+
+/* ---------------- 注释（MSSQL 扩展属性 / MySQL COMMENT） ---------------- */
+
+function nstr(s: string): string {
+  return `N'${s.replace(/'/g, "''")}'`;
+}
+
+function mstr(s: string): string {
+  return `'${s.replace(/\\/g, '\\\\').replace(/'/g, "''")}'`;
+}
+
+/** MSSQL：按对象实际类型（表/视图）设置 MS_Description */
+function mssqlTableCommentSql(ref: TableRef, before?: string, after?: string): string {
+  const schema = ref.schema ?? 'dbo';
+  const path = `${qMssqlName(ref.database)}.${qMssqlName(schema)}.${qMssqlName(ref.table)}`;
+  const args = `@name=N'MS_Description', @value=${nstr(after ?? '')}, ` +
+    `@level0type=N'SCHEMA', @level0name=${nstr(schema)}, ` +
+    `@level1type=@lt, @level1name=${nstr(ref.table)}`;
+  const head =
+    `DECLARE @lt sysname = CASE WHEN OBJECT_ID(N'${path.replace(/'/g, "''")}', N'V') IS NOT NULL ` +
+    `THEN N'VIEW' ELSE N'TABLE' END;`;
+  if (!before && after) return `${head}\nEXEC sys.sp_addextendedproperty ${args};`;
+  if (before && after) return `${head}\nEXEC sys.sp_updateextendedproperty ${args};`;
+  if (before && !after)
+    return (
+      `${head}\nEXEC sys.sp_dropextendedproperty @name=N'MS_Description', ` +
+      `@level0type=N'SCHEMA', @level0name=${nstr(schema)}, ` +
+      `@level1type=@lt, @level1name=${nstr(ref.table)};`
+    );
+  return '';
+}
+
+function mssqlColumnCommentSql(ref: TableRef, col: string, before?: string, after?: string): string {
+  const schema = ref.schema ?? 'dbo';
+  const path = `${qMssqlName(ref.database)}.${qMssqlName(schema)}.${qMssqlName(ref.table)}`;
+  const head =
+    `DECLARE @lt sysname = CASE WHEN OBJECT_ID(N'${path.replace(/'/g, "''")}', N'V') IS NOT NULL ` +
+    `THEN N'VIEW' ELSE N'TABLE' END;`;
+  const args =
+    `@name=N'MS_Description', @value=${nstr(after ?? '')}, ` +
+    `@level0type=N'SCHEMA', @level0name=${nstr(schema)}, ` +
+    `@level1type=@lt, @level1name=${nstr(ref.table)}, ` +
+    `@level2type=N'COLUMN', @level2name=${nstr(col)}`;
+  if (!before && after) return `${head}\nEXEC sys.sp_addextendedproperty ${args};`;
+  if (before && after) return `${head}\nEXEC sys.sp_updateextendedproperty ${args};`;
+  if (before && !after)
+    return (
+      `${head}\nEXEC sys.sp_dropextendedproperty @name=N'MS_Description', ` +
+      `@level0type=N'SCHEMA', @level0name=${nstr(schema)}, ` +
+      `@level1type=@lt, @level1name=${nstr(ref.table)}, ` +
+      `@level2type=N'COLUMN', @level2name=${nstr(col)};`
+    );
+  return '';
 }
 
 /** 评估危险等级：返回说明文字表示危险 */
@@ -267,6 +346,12 @@ export function assessRisk(op: DdlOp): string | null {
 export function generateDdl(ops: DdlOp[], d: Dialect, ref: TableRef): DdlStatement[] {
   const target = qualify(d, ref);
   const out: DdlStatement[] = [];
+
+  // MySQL：列类型/注释变化都走 MODIFY（colSpec 内联 COMMENT），
+  // 已在 alterColumn 里带上注释的列无需再单独 MODIFY 一次
+  const alteredCols = new Set(
+    ops.filter((o): o is Extract<DdlOp, { kind: 'alterColumn' }> => o.kind === 'alterColumn').map((o) => o.after.name)
+  );
 
   for (const op of ops) {
     const danger = assessRisk(op);
@@ -334,13 +419,38 @@ export function generateDdl(ops: DdlOp[], d: Dialect, ref: TableRef): DdlStateme
         }
         break;
       }
+      case 'setTableComment': {
+        if (d === 'mssql') {
+          const sql = mssqlTableCommentSql(ref, op.before, op.after);
+          if (sql) out.push({ sql, label: op.after ? '设置表注释' : '清除表注释' });
+        } else {
+          out.push({
+            sql: `ALTER TABLE ${target} COMMENT=${mstr(op.after ?? '')};`,
+            label: op.after ? '设置表注释' : '清除表注释',
+          });
+        }
+        break;
+      }
+      case 'setColumnComment': {
+        if (d === 'mysql') {
+          if (alteredCols.has(op.name)) break; // alterColumn 的 colSpec 已内联 COMMENT
+          out.push({
+            sql: `ALTER TABLE ${target} MODIFY COLUMN ${q(d, op.name)} ${colSpec(d, { ...op.column, comment: op.after })};`,
+            label: op.after ? `设置列注释 ${op.name}` : `清除列注释 ${op.name}`,
+          });
+        } else {
+          const sql = mssqlColumnCommentSql(ref, op.name, op.before, op.after);
+          if (sql) out.push({ sql, label: op.after ? `设置列注释 ${op.name}` : `清除列注释 ${op.name}` });
+        }
+        break;
+      }
     }
   }
   return out;
 }
 
-/** 建表 DDL */
-export function generateCreateTable(def: TableDef, d: Dialect, ref: TableRef): DdlStatement {
+/** 建表 DDL（含表/列注释；MySQL 内联，MSSQL 用扩展属性语句） */
+export function generateCreateTable(def: TableDef, d: Dialect, ref: TableRef): DdlStatement[] {
   const cols = def.columns.map((c) => `  ${q(d, c.name)} ${colSpec(d, c)}`);
   if (def.primaryKey.length > 0) {
     cols.push(
@@ -349,9 +459,29 @@ export function generateCreateTable(def: TableDef, d: Dialect, ref: TableRef): D
         : `  PRIMARY KEY (${def.primaryKey.map((c) => q(d, c)).join(', ')})`
     );
   }
-  return {
-    sql: `CREATE TABLE ${qualify(d, ref)} (\n${cols.join(',\n')}\n);`,
-    label: `新建表 ${ref.table}`,
-    danger: def.columns.length === 0 ? '表至少需要一列' : undefined,
-  };
+  let sql = `CREATE TABLE ${qualify(d, ref)} (\n${cols.join(',\n')}\n)`;
+  if (d === 'mysql' && def.comment) sql += ` COMMENT=${mstr(def.comment)}`;
+  sql += ';';
+
+  const out: DdlStatement[] = [
+    {
+      sql,
+      label: `新建表 ${ref.table}`,
+      danger: def.columns.length === 0 ? '表至少需要一列' : undefined,
+    },
+  ];
+
+  // MSSQL 注释走扩展属性（MySQL 已内联）
+  if (d === 'mssql') {
+    if (def.comment) {
+      const s = mssqlTableCommentSql(ref, undefined, def.comment);
+      if (s) out.push({ sql: s, label: '设置表注释' });
+    }
+    for (const c of def.columns) {
+      if (!c.comment) continue;
+      const s = mssqlColumnCommentSql(ref, c.name, undefined, c.comment);
+      if (s) out.push({ sql: s, label: `设置列注释 ${c.name}` });
+    }
+  }
+  return out;
 }

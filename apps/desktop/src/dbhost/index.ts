@@ -339,6 +339,7 @@ async function dispatch(
         },
         batch: merged,
         columns: detail.columns,
+        tableComment: detail.comment || undefined,
         sql: plan.sql,
       };
     }
@@ -384,6 +385,7 @@ async function dispatch(
           comment: col.comment,
         })),
         primaryKey: detail.columns.filter((col) => col.isPrimaryKey).map((col) => col.name),
+        comment: detail.comment,
       };
       return { def: def as unknown as Record<string, unknown>, dialect: c.type === 'mssql' ? 'mssql' : 'mysql' };
     }
@@ -412,12 +414,12 @@ async function dispatch(
       const ref = p['table'] as { database: string; schema?: string; table: string };
       const dialect = c.type === 'mssql' ? 'mssql' : 'mysql';
       const def = p['def'] as unknown as TableDef;
-      const stmt = generateCreateTable(def, dialect, ref);
+      const stmts = generateCreateTable(def, dialect, ref);
 
-      if (p['dryRun']) return { statements: [stmt], ok: true };
-      if (stmt.danger) return { statements: [stmt], ok: false };
-      await c.executeTransaction([stmt.sql]);
-      return { statements: [stmt], ok: true };
+      if (p['dryRun']) return { statements: stmts, ok: true };
+      if (stmts.some((s) => s.danger)) return { statements: stmts, ok: false };
+      await c.executeTransaction(stmts.map((s) => s.sql));
+      return { statements: stmts, ok: true };
     }
 
     case 'table.getDdl': {

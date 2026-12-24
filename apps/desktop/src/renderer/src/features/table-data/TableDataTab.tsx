@@ -48,6 +48,7 @@ export function TableDataTab({ connId, table, dialect }: Props) {
   const [meta, setMeta] = useState<ResultSetMeta | null>(null);
   const [rows, setRows] = useState<CellValue[][]>([]); // 行主序，便于编辑
   const [colNames, setColNames] = useState<string[]>([]);
+  const [tableComment, setTableComment] = useState<string | undefined>(undefined);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -90,6 +91,7 @@ export function TableDataTab({ connId, table, dialect }: Props) {
         setColumns(res.columns);
         setMeta(res.meta);
         setColNames(res.batch.columns);
+        setTableComment(res.tableComment);
         // 列式 batch → 行主序
         const rowArr: CellValue[][] = [];
         for (let i = 0; i < res.batch.rowCount; i++) {
@@ -306,6 +308,13 @@ export function TableDataTab({ connId, table, dialect }: Props) {
     [changes]
   );
 
+  /** 列注释（列头下方灰字） */
+  const columnComments = useMemo(() => {
+    const m: Record<string, string> = {};
+    for (const c of columns) if (c.comment) m[c.name] = c.comment;
+    return m;
+  }, [columns]);
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* 工具栏 */}
@@ -503,6 +512,8 @@ export function TableDataTab({ connId, table, dialect }: Props) {
             editable={editable}
             sorts={appliedSorts}
             onHeaderSort={onHeaderSort}
+            tableComment={tableComment}
+            columnComments={columnComments}
             getCellState={getCellState}
             getRowState={getRowState}
             onCommitCell={commitCell}

@@ -45,6 +45,8 @@ interface TreeNode {
   label: string;
   kind: NodeKind;
   meta?: string;
+  /** 对象注释（表/视图等维护了 MS_Description / table_comment 才有） */
+  comment?: string;
   connId?: string;
   /** 懒加载状态 */
   children?: TreeNode[];
@@ -198,6 +200,7 @@ export function ConnectionTree() {
           id: `${node.id}/obj/${o.schema}.${o.name}`,
           label: o.name,
           kind: 'object' as const,
+          comment: o.comment,
           meta: o.schema && o.schema !== 'dbo' ? o.schema : undefined,
           connId,
           loadState: 'loaded' as const,
@@ -276,6 +279,21 @@ export function ConnectionTree() {
       connId: node.connId,
       sql: '',
       table: ref,
+    });
+  };
+
+  /** 新增表：空设计器 + 表名输入 */
+  const openNewTableTab = (node: TreeNode) => {
+    const database = node.payload?.schema ?? (node.kind === 'database' ? node.label : undefined);
+    if (!node.connId || !database) return;
+    useWorkspace.getState().openTab({
+      id: `design-new-${node.connId}-${database}-${Date.now()}`,
+      title: '新建表',
+      kind: 'designer',
+      connId: node.connId,
+      sql: '',
+      table: { database, table: '' },
+      isNew: true,
     });
   };
 
@@ -371,6 +389,9 @@ export function ConnectionTree() {
         <ContextMenuItem onSelect={() => openQueryTab(node)}>
           <FileText size={12} /> 新建查询
           <ContextMenuShortcut>⌘N</ContextMenuShortcut>
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => openNewTableTab(node)}>
+          <Plus size={12} /> 新增表
         </ContextMenuItem>
         <ContextMenuItem onSelect={() => openErTab(node)}>
           <Share2 size={12} /> 生成 ER 图
@@ -551,7 +572,15 @@ export function ConnectionTree() {
               <Table2 size={13} className="shrink-0 text-fg-muted" />
             ))}
 
-          <span className="truncate text-fg">{node.label}</span>
+          <span className="min-w-0 truncate text-fg">{node.label}</span>
+          {node.comment && (
+            <span
+              className="min-w-0 max-w-[45%] shrink truncate text-2xs text-fg-subtle"
+              title={node.comment}
+            >
+              {node.comment}
+            </span>
+          )}
           {node.meta && (
             <span className="ml-auto shrink-0 text-2xs text-fg-subtle">{node.meta}</span>
           )}

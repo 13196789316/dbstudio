@@ -335,7 +335,7 @@ export function EditorWorkspace() {
           tables={active.erTables}
         />
       ) : active && active.kind === 'designer' && active.table && active.connId ? (
-        <TableDesigner connId={active.connId} table={active.table} />
+        <TableDesigner connId={active.connId} table={active.table} isNew={active.isNew} />
       ) : active && active.kind === 'table' && active.table && active.connId ? (
         <TableDataTab connId={active.connId} table={active.table} dialect={dialect} />
       ) : active ? (

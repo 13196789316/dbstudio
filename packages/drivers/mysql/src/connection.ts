@@ -301,11 +301,25 @@ export class MysqlConnection implements Connection {
       entry.columns.push(String(r['column_name']));
     }
 
+    // 表/视图注释
+    const [tRowsRaw] = await this.wrap(
+      this.conn.query<Rows>(
+        `SELECT table_comment FROM information_schema.tables
+         WHERE table_schema = ? AND table_name = ?`,
+        [schema, table]
+      )
+    );
+    const tRows = lowerRows(tRowsRaw as Record<string, unknown>[]);
+    const tableComment = tRows[0]?.['table_comment']
+      ? String(tRows[0]['table_comment'])
+      : undefined;
+
     return {
       schema,
       table,
       columns,
       indexes: [...indexMap.values()],
+      comment: tableComment,
     };
   }
 
@@ -348,12 +362,16 @@ export class MysqlConnection implements Connection {
       isPrimaryKey: c.isPrimaryKey,
       isAutoIncrement: c.isAutoIncrement,
     }));
-    const stmt = generateCreateTable(
-      { columns, primaryKey: detail.columns.filter((c) => c.isPrimaryKey).map((c) => c.name) },
+    const stmts = generateCreateTable(
+      {
+        columns,
+        primaryKey: detail.columns.filter((c) => c.isPrimaryKey).map((c) => c.name),
+        comment: detail.comment,
+      },
       'mysql',
       { database: schema, table: tname }
     );
-    return { ddl: stmt.sql, source: 'generated' };
+    return { ddl: stmts.map((s) => s.sql).join('\n'), source: 'generated' };
   }
 
   /** ER 图用：库内全部外键 */

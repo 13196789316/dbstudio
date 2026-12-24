@@ -217,6 +217,8 @@ export interface RpcContract {
       meta: ResultSetMeta;
       batch: RowBatch;
       columns: import('./datasource.ts').ColumnInfo[];
+      /** 表注释（维护了才返回） */
+      tableComment?: string;
       /** 实际执行的 SQL（分页改写后），供调试/预览 */
       sql: string;
     };

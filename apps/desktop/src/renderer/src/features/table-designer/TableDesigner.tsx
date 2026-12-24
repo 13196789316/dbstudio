@@ -25,7 +25,12 @@ export function TableDesigner({ connId, table, isNew }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [showPreview, setShowPreview] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  /** 新建表：表名在 Tab 里输入（表 ref 是入参，不能直接改） */
+  const [newName, setNewName] = useState('');
   const invalidate = useSchemaVersion((s) => s.invalidate);
+
+  const nameOk = !isNew || (/^\S+$/.test(newName) && newName.length <= 128);
+  const effTable: TableRef = isNew ? { ...table, table: newName.trim() } : table;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -41,7 +46,11 @@ export function TableDesigner({ connId, table, isNew }: Props) {
         };
         setBefore({ columns: [], primaryKey: [] });
         setAfter(empty);
-        const info = await rpc('table.getDef', { connId, table }).catch(() => null);
+        // 探测方言：新建表尚无名字，用占位名调 getDef（只取 dialect，表不存在也返回）
+        const info = await rpc('table.getDef', {
+          connId,
+          table: { ...table, table: table.table || '__dbstudio_new__' },
+        }).catch(() => null);
         setDialect((info?.dialect as Dialect) ?? 'mssql');
       } else {
         const res = await rpc('table.getDef', { connId, table });
@@ -55,6 +64,8 @@ export function TableDesigner({ connId, table, isNew }: Props) {
     } finally {
       setLoading(false);
     }
+    // effTable 仅新建时随 newName 变；此处只在挂载/切换时加载
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connId, table, isNew]);
 
   useEffect(() => {
@@ -124,13 +135,25 @@ export function TableDesigner({ connId, table, isNew }: Props) {
         <Button variant="secondary" size="sm" onClick={() => void load()} disabled={loading}>
           <RefreshCw size={12} className={loading ? 'animate-spin' : undefined} /> 刷新
         </Button>
+        {isNew && (
+          <label className="flex items-center gap-1.5 text-2xs text-fg-muted">
+            表名
+            <input
+              className="input h-7 w-48 px-2 text-xs"
+              placeholder="如 users（不能含空格）"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+            />
+          </label>
+        )}
         <Button variant="ghost" size="sm" onClick={addCol} disabled={!after}>
           <Plus size={12} /> 添加列
         </Button>
         <Button
           size="sm"
           onClick={() => setShowPreview(true)}
-          disabled={!dirty || !after}
+          disabled={!dirty || !after || !nameOk}
+          title={!nameOk ? '请先输入合法表名' : undefined}
         >
           <Save size={12} /> 保存
           {dirty ? ' (有改动)' : ''}
@@ -149,6 +172,19 @@ export function TableDesigner({ connId, table, isNew }: Props) {
 
       {notice?.kind === 'err' && (
         <div className="border-b border-danger/30 bg-danger/5 px-3 py-1.5 text-2xs text-danger">{notice.text}</div>
+      )}
+
+      {/* 表注释 */}
+      {after && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-border bg-surface px-3 py-1.5">
+          <span className="shrink-0 text-2xs text-fg-muted">表注释</span>
+          <input
+            className="input h-7 min-w-0 flex-1 px-2 text-xs"
+            placeholder="表的说明（可选，存入 MS_Description / table_comment）"
+            value={after.comment ?? ''}
+            onChange={(e) => setAfter({ ...after, comment: e.target.value || undefined })}
+          />
+        </div>
       )}
 
       <div className="min-h-0 flex-1 overflow-auto">
@@ -170,6 +206,7 @@ export function TableDesigner({ connId, table, isNew }: Props) {
                 <th className="w-[70px] px-2 py-1.5 text-center">自增</th>
                 <th className="w-[70px] px-2 py-1.5 text-center">主键</th>
                 <th className="w-[150px] px-2 py-1.5 text-left">默认值</th>
+                <th className="w-[160px] px-2 py-1.5 text-left">注释</th>
                 <th className="w-10" />
               </tr>
             </thead>
@@ -277,6 +314,14 @@ export function TableDesigner({ connId, table, isNew }: Props) {
                         onChange={(e) => updateCol(i, { defaultValue: e.target.value || null })}
                       />
                     </td>
+                    <td className="px-2 py-1">
+                      <input
+                        className="input h-6 px-1.5 text-xs"
+                        value={c.comment ?? ''}
+                        placeholder="字段说明（可选）"
+                        onChange={(e) => updateCol(i, { comment: e.target.value || undefined })}
+                      />
+                    </td>
                     <td className="px-1 text-center">
                       <button
                         className="rounded p-1 text-danger hover:bg-danger/10"
@@ -310,7 +355,7 @@ export function TableDesigner({ connId, table, isNew }: Props) {
         open={showPreview}
         onClose={() => setShowPreview(false)}
         connId={connId}
-        table={table}
+        table={effTable}
         before={before!}
         after={after!}
         isNew={!!isNew}
@@ -330,7 +375,7 @@ export function TableDesigner({ connId, table, isNew }: Props) {
   );
 }
 
-/** 归一化用于脏检查（忽略 undefined 差异） */
+/** 归一化用于脏检查（忽略 undefined 差异；comment 必须参与，否则只改注释不脏） */
 function normalize(d: TableDef): TableDef {
   return {
     columns: d.columns.map(({ renamedFrom: _r, ...c }) => ({
@@ -341,5 +386,6 @@ function normalize(d: TableDef): TableDef {
       defaultValue: c.defaultValue ?? null,
     })),
     primaryKey: [...d.primaryKey].sort(),
+    comment: d.comment,
   };
 }

@@ -146,7 +146,7 @@ test('formatType：decimal 与 varchar', () => {
 });
 
 test('建表 DDL 含列与主键', () => {
-  const stmt = generateCreateTable(
+  const stmts = generateCreateTable(
     {
       columns: [
         col({ name: 'id' }),
@@ -157,7 +157,72 @@ test('建表 DDL 含列与主键', () => {
     'mssql',
     ref
   );
+  const stmt = stmts[0];
   assert.match(stmt.sql, /CREATE TABLE \[shop\]\.\[dbo\]\.\[users\]/);
   assert.match(stmt.sql, /\[id\] int IDENTITY\(1,1\) NOT NULL/);
   assert.match(stmt.sql, /CONSTRAINT \[PK_users\] PRIMARY KEY \(\[id\]\)/);
+});
+
+test('建表注释：MSSQL 扩展属性 / MySQL 内联', () => {
+  const def = {
+    columns: [col({ name: 'id', comment: '主键' })],
+    primaryKey: ['id'],
+    comment: '用户表',
+  };
+  const ms = generateCreateTable(def, 'mssql', ref);
+  assert.equal(ms.length, 3); // CREATE + 表注释 + 列注释
+  assert.match(ms[1].sql, /sp_addextendedproperty .*@level1name=N'users'/);
+  assert.match(ms[1].sql, /@value=N'用户表'/);
+  assert.match(ms[2].sql, /@level2name=N'id'/);
+  assert.match(ms[2].sql, /@value=N'主键'/);
+
+  const my = generateCreateTable(def, 'mysql', ref);
+  assert.equal(my.length, 1);
+  assert.match(my[0].sql, /COMMENT '主键'/);
+  assert.match(my[0].sql, /\) COMMENT='用户表';/);
+});
+
+test('注释变更 diff → setTableComment / setColumnComment', () => {
+  const before = { columns: [col({ name: 'id' })], primaryKey: ['id'] };
+  const after = {
+    columns: [col({ name: 'id', comment: '编号' })],
+    primaryKey: ['id'],
+    comment: '新表',
+  };
+  const ops = diffTable(before, after);
+  const kinds = ops.map((o) => o.kind);
+  assert.ok(kinds.includes('setTableComment'), JSON.stringify(kinds));
+  assert.ok(kinds.includes('setColumnComment'), JSON.stringify(kinds));
+});
+
+test('注释变更生成 SQL：MSSQL sp_* / MySQL ALTER', () => {
+  const before = { columns: [col({ name: 'id', type: 'int', nullable: false })], primaryKey: ['id'] };
+  const after = {
+    columns: [col({ name: 'id', type: 'int', nullable: false, comment: '编号' })],
+    primaryKey: ['id'],
+    comment: '主数据',
+  };
+  const ops = diffTable(before, after);
+
+  const ms = generateDdl(ops, 'mssql', ref);
+  assert.ok(ms.some((s) => /sp_updateextendedproperty|sp_addextendedproperty/.test(s.sql) && /主数据/.test(s.sql)), JSON.stringify(ms));
+  assert.ok(ms.some((s) => /@level2name=N'id'/.test(s.sql)), JSON.stringify(ms));
+
+  const my = generateDdl(ops, 'mysql', ref);
+  assert.ok(my.some((s) => /ALTER TABLE .* COMMENT='主数据'/.test(s.sql)), JSON.stringify(my));
+  assert.ok(my.some((s) => /MODIFY COLUMN `id`.*COMMENT '编号'/.test(s.sql)), JSON.stringify(my));
+});
+
+test('MySQL 列类型与注释同改：只 MODIFY 一次', () => {
+  const before = { columns: [col({ name: 'c1', type: 'varchar', length: 50, nullable: true })], primaryKey: [] };
+  const after = {
+    columns: [col({ name: 'c1', type: 'varchar', length: 100, nullable: true, comment: '备注' })],
+    primaryKey: [],
+  };
+  const ops = diffTable(before, after);
+  const my = generateDdl(ops, 'mysql', ref);
+  const modifyCount = my.filter((s) => /MODIFY COLUMN/.test(s.sql)).length;
+  assert.equal(modifyCount, 1, JSON.stringify(my));
+  assert.match(my[0].sql, /varchar\(100\)/);
+  assert.match(my[0].sql, /COMMENT '备注'/);
 });

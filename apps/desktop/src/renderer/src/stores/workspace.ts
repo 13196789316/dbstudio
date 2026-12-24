@@ -15,6 +15,8 @@ export interface EditorTab {
   dirty: boolean;
   /** kind === 'table' 时的目标表 */
   table?: TableRef;
+  /** kind === 'designer' 且为新建表模式 */
+  isNew?: boolean;
   /** 查询窗口当前激活的数据库（顶部下拉，SQL 里不写 USE） */
   database?: string;
   /** kind === 'er' 时只画这些表（不传则自动选取） */

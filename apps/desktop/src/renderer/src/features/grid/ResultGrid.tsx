@@ -27,6 +27,10 @@ interface Props {
   sorts?: { field: string; dir: 'asc' | 'desc' }[];
   /** 列头点击：降序 → 升序 → 取消（整组覆盖） */
   onHeaderSort?: (field: string) => void;
+  /** 表注释（信息行灰字展示） */
+  tableComment?: string;
+  /** 列注释（列头下方灰字展示） */
+  columnComments?: Record<string, string>;
   getCellState?: (rowIdx: number, col: string) => CellState;
   getRowState?: (rowIdx: number) => RowState;
   onCommitCell?: (rowIdx: number, col: string, value: string) => void;
@@ -50,6 +54,8 @@ export function ResultGrid({
   editable,
   sorts,
   onHeaderSort,
+  tableComment,
+  columnComments,
   getCellState,
   getRowState,
   onCommitCell,
@@ -88,6 +94,9 @@ export function ResultGrid({
 
   const totalWidth =
     56 + columns.reduce((sum, c) => sum + (colWidths[c.name] ?? 140), 0);
+
+  /** 任一列有注释 → 表头加高一行放灰字注释 */
+  const showColComments = columns.some((c) => !!columnComments?.[c.name]);
 
   const copyRow = useCallback(
     (rowIdx: number, withHeader: boolean) => {
@@ -153,6 +162,11 @@ export function ResultGrid({
         <span>
           {store.rows.toLocaleString()} 行 × {columns.length} 列
         </span>
+        {tableComment && (
+          <span className="min-w-0 truncate text-fg-subtle" title={tableComment}>
+            · {tableComment}
+          </span>
+        )}
         {unstableOrder && (
           <span className="flex items-center gap-1 text-warning">
             <AlertTriangle size={11} /> 无 ORDER BY，顺序不稳定
@@ -183,7 +197,10 @@ export function ResultGrid({
           <div ref={parentRef} className="min-h-0 flex-1 overflow-auto">
         <div style={{ width: totalWidth, minWidth: '100%' }}>
           {/* 表头 */}
-          <div className="sticky top-0 z-10 flex border-b border-border bg-surface-2" style={{ height: 28 }}>
+          <div
+            className="sticky top-0 z-10 flex border-b border-border bg-surface-2"
+            style={{ height: showColComments ? 42 : 28 }}
+          >
             <div
               className="sticky left-0 z-10 flex w-[56px] shrink-0 items-center justify-end border-r border-border bg-surface-2 px-2 text-2xs text-fg-subtle"
             >
@@ -191,39 +208,50 @@ export function ResultGrid({
             </div>
             {columns.map((c) => {
               const sortDir = sorts?.find((s) => s.field === c.name)?.dir;
+              const colComment = columnComments?.[c.name];
               return (
                 <div
                   key={c.name}
                   className={cn(
-                    'group relative flex shrink-0 items-center gap-1 border-r border-border px-2 text-xs font-medium text-fg-muted',
+                    'group relative flex shrink-0 flex-col justify-center gap-0.5 border-r border-border px-2 text-xs font-medium text-fg-muted',
                     onHeaderSort && 'cursor-pointer hover:bg-surface-3/60'
                   )}
                   style={{ width: colWidths[c.name] ?? 140 }}
                   title={`${c.name} · ${c.rawType ?? c.type}${c.precisionRisk ? ' · 精度可能丢失' : ''}${
-                    onHeaderSort ? ' · 点击排序：降序 → 升序 → 取消' : ''
-                  }`}
+                    colComment ? ` · ${colComment}` : ''
+                  }${onHeaderSort ? ' · 点击排序：降序 → 升序 → 取消' : ''}`}
                   onClick={(e) => {
                     // 拖拽列宽的把手不触发排序
                     if ((e.target as HTMLElement).closest('[data-col-resize]')) return;
                     onHeaderSort?.(c.name);
                   }}
                 >
-                  <span className="truncate">{c.name}</span>
-                  {c.primaryKey && <span className="text-2xs text-warning">PK</span>}
-                  {c.precisionRisk && (
-                    <AlertTriangle size={10} className="shrink-0 text-warning" />
-                  )}
-                  {sortDir ? (
-                    sortDir === 'desc' ? (
-                      <ArrowDown size={11} className="ml-auto shrink-0 text-accent" />
+                  <div className="flex w-full items-center gap-1">
+                    <span className="truncate">{c.name}</span>
+                    {c.primaryKey && <span className="shrink-0 text-2xs text-warning">PK</span>}
+                    {c.precisionRisk && (
+                      <AlertTriangle size={10} className="shrink-0 text-warning" />
+                    )}
+                    {sortDir ? (
+                      sortDir === 'desc' ? (
+                        <ArrowDown size={11} className="ml-auto shrink-0 text-accent" />
+                      ) : (
+                        <ArrowUp size={11} className="ml-auto shrink-0 text-accent" />
+                      )
                     ) : (
-                      <ArrowUp size={11} className="ml-auto shrink-0 text-accent" />
-                    )
-                  ) : (
-                    <ChevronDown
-                      size={10}
-                      className="ml-auto shrink-0 opacity-0 group-hover:opacity-60"
-                    />
+                      <ChevronDown
+                        size={10}
+                        className="ml-auto shrink-0 opacity-0 group-hover:opacity-60"
+                      />
+                    )}
+                  </div>
+                  {colComment && (
+                    <span
+                      className="w-full truncate text-2xs font-normal text-fg-subtle"
+                      title={colComment}
+                    >
+                      {colComment}
+                    </span>
                   )}
                   {/* 列宽拖拽 */}
                   <div
