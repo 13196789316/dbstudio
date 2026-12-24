@@ -38,6 +38,24 @@ export function App() {
     applySqlFontSize(settings.sqlFontSize);
   }, [settings.uiScale, settings.sqlFontSize]);
 
+  // macOS 应用菜单 → 渲染进程（主进程 send，这里订阅）
+  const openNewQuery = useCallback(() => {
+    openTab({
+      title: `查询 ${useWorkspace.getState().tabs.length + 1}`,
+      kind: 'query',
+      sql: 'SELECT 1;\n',
+    });
+  }, [openTab]);
+
+  useEffect(() => {
+    const offSettings = window.dbapi.onOpenSettings(() => setSettingsOpen(true));
+    const offNewQuery = window.dbapi.onNewQuery(openNewQuery);
+    return () => {
+      offSettings();
+      offNewQuery();
+    };
+  }, [openNewQuery]);
+
   // 全局快捷键
   const onGlobalKey = useCallback(
     (e: KeyboardEvent) => {
@@ -47,11 +65,7 @@ export function App() {
         setPaletteOpen(true);
       } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
-        openTab({
-          title: `查询 ${useWorkspace.getState().tabs.length + 1}`,
-          kind: 'query',
-          sql: 'SELECT 1;\n',
-        });
+        openNewQuery();
       } else if (mod && e.key === '/') {
         e.preventDefault();
         setShortcutsOpen(true);
@@ -67,7 +81,7 @@ export function App() {
         setShortcutsOpen(false);
       }
     },
-    [openTab]
+    [openTab, openNewQuery]
   );
 
   useEffect(() => {

@@ -51,6 +51,19 @@ export interface DbApi {
   favoritesRemove(id: string): Promise<void>;
   uiStateGet<T>(key: string): Promise<T | null>;
   uiStateSet(key: string, value: unknown): Promise<void>;
+  /** macOS 应用菜单「设置…」(Cmd+,) */
+  onOpenSettings(cb: () => void): () => void;
+  /** macOS 应用菜单「新建查询」(Cmd+N) */
+  onNewQuery(cb: () => void): () => void;
+}
+
+/** 订阅主进程菜单事件，返回取消订阅函数 */
+function onMenuEvent(channel: 'open-settings' | 'new-query', cb: () => void): () => void {
+  const handler = () => cb();
+  ipcRenderer.on(channel, handler);
+  return () => {
+    ipcRenderer.removeListener(channel, handler);
+  };
 }
 
 const dbapi: DbApi = {
@@ -120,6 +133,14 @@ const dbapi: DbApi = {
 
   uiStateSet(key, value) {
     return ipcRenderer.invoke('ui-state:set', key, value);
+  },
+
+  onOpenSettings(cb) {
+    return onMenuEvent('open-settings', cb);
+  },
+
+  onNewQuery(cb) {
+    return onMenuEvent('new-query', cb);
   },
 };
 
