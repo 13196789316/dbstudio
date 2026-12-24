@@ -6,6 +6,7 @@
 import { app, ipcMain, type BrowserWindow } from 'electron';
 import {
   RpcParamSchemas,
+  ConnConfigSchema,
   isDbHostMethod,
   isStreamMethod,
   toAppError,
@@ -129,6 +130,64 @@ export function setupIpc(deps: RouterDeps): IpcApi {
         ? await dialog.showSaveDialog(win, options)
         : await dialog.showSaveDialog(options);
       return { path: res.canceled ? null : res.filePath ?? null };
+    },
+
+    'app.pickOpenPath': async (params) => {
+      const { dialog } = await import('electron');
+      const p = params as {
+        title: string;
+        filters: { name: string; extensions: string[] }[];
+      };
+      const win = getWindow();
+      const options = { title: p.title, filters: p.filters, properties: ['openFile' as const] };
+      const res = win
+        ? await dialog.showOpenDialog(win, options)
+        : await dialog.showOpenDialog(options);
+      return { path: res.canceled || !res.filePaths[0] ? null : res.filePaths[0] };
+    },
+
+    /* 连接配置导入/导出（不含密码——safeStorage 密文绑机器，导出无意义且有风险） */
+    'conn.export': async (params) => {
+      const { writeFile } = await import('fs/promises');
+      const { path } = params as { path: string };
+      const conns = store.listConnections();
+      const payload = {
+        app: 'dbstudio',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        note: '不含密码；导入后需重新填写各连接的密码',
+        connections: conns.map(({ hasSecret: _hs, ...cfg }) => cfg),
+      };
+      await writeFile(path, JSON.stringify(payload, null, 2), 'utf8');
+      return { count: conns.length };
+    },
+
+    'conn.import': async (params) => {
+      const { readFile } = await import('fs/promises');
+      const { path } = params as { path: string };
+      const raw = JSON.parse(await readFile(path, 'utf8')) as {
+        connections?: Record<string, unknown>[];
+      };
+      const list = raw.connections ?? [];
+      const existing = new Set(store.listConnections().map((c) => c.id));
+      let added = 0;
+      let skipped = 0;
+      for (const item of list) {
+        const parsed = ConnConfigSchema.safeParse(item);
+        if (!parsed.success) {
+          skipped++;
+          continue;
+        }
+        const cfg = parsed.data;
+        if (existing.has(cfg.id)) {
+          // 同名 ID 冲突 → 换新 ID 导入（保留原连接）
+          cfg.id = `conn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+        }
+        store.saveConnection(cfg);
+        existing.add(cfg.id);
+        added++;
+      }
+      return { added, skipped };
     },
   };
 

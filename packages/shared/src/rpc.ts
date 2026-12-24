@@ -84,6 +84,16 @@ export interface RpcContract {
   'conn.remove': { params: { id: string }; result: undefined };
   'conn.test': { params: ConnConfig & { password?: string }; result: ServerInfo };
 
+  /* 连接配置导入/导出（不含密码） */
+  'conn.export': {
+    params: { path: string };
+    result: { count: number };
+  };
+  'conn.import': {
+    params: { path: string };
+    result: { added: number; skipped: number };
+  };
+
   /* 元数据 */
   'meta.databases': { params: { connId: string }; result: DatabaseInfo[] };
   'meta.objects': {
@@ -175,6 +185,10 @@ export interface RpcContract {
     params: { title: string; defaultName: string; filters: { name: string; extensions: string[] }[] };
     result: { path: string | null };
   };
+  'app.pickOpenPath': {
+    params: { title: string; filters: { name: string; extensions: string[] }[] };
+    result: { path: string | null };
+  };
 
   /* 表数据浏览与编辑 */
   'table.fetchRows': {
@@ -257,6 +271,8 @@ export const RpcParamSchemas: { [M in RpcMethod]?: z.ZodTypeAny } = {
   'conn.save': ConnConfigSchema.extend({ password: z.string().optional() }),
   'conn.remove': z.object({ id: z.string().min(1) }),
   'conn.test': ConnConfigSchema.extend({ password: z.string().optional() }),
+  'conn.export': z.object({ path: z.string().min(1) }),
+  'conn.import': z.object({ path: z.string().min(1) }),
   'meta.databases': z.object({ connId: z.string().min(1) }),
   'meta.objects': z.object({
     connId: z.string().min(1),
@@ -326,6 +342,10 @@ export const RpcParamSchemas: { [M in RpcMethod]?: z.ZodTypeAny } = {
   'app.pickSavePath': z.object({
     title: z.string(),
     defaultName: z.string(),
+    filters: z.array(z.object({ name: z.string(), extensions: z.array(z.string()) })),
+  }),
+  'app.pickOpenPath': z.object({
+    title: z.string(),
     filters: z.array(z.object({ name: z.string(), extensions: z.array(z.string()) })),
   }),
   'table.fetchRows': z.object({

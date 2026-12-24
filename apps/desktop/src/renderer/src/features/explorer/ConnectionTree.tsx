@@ -20,6 +20,10 @@ import {
   Share2,
   ArrowRightLeft,
   FileCode2,
+  Upload,
+  Download,
+  CheckCircle2,
+  XCircle,
 } from 'lucide-react';
 import { Button, cn, ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut } from '@dbstudio/ui-kit';
 import type { ConnConfig, DatabaseInfo, DbObject } from '@dbstudio/shared';
@@ -65,6 +69,42 @@ export function ConnectionTree() {
   const [showNew, setShowNew] = useState(false);
   const [editingConn, setEditingConn] = useState<ConnConfig | null>(null);
   const [nodeFilter, setNodeFilter] = useState('');
+  const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  /** 导出连接配置（不含密码） */
+  const doExport = async () => {
+    try {
+      const res = await rpc('app.pickSavePath', {
+        title: '导出连接配置',
+        defaultName: 'dbstudio-connections.json',
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      });
+      if (!res.path) return;
+      const out = await rpc('conn.export', { path: res.path });
+      setNotice({ kind: 'ok', text: `已导出 ${out.count} 个连接（不含密码）→ ${res.path}` });
+    } catch (e) {
+      setNotice({ kind: 'err', text: errorMessage(e) });
+    }
+  };
+
+  /** 导入连接配置（同 ID 自动换新 ID，密码需重新填写） */
+  const doImport = async () => {
+    try {
+      const res = await rpc('app.pickOpenPath', {
+        title: '导入连接配置',
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      });
+      if (!res.path) return;
+      const out = await rpc('conn.import', { path: res.path });
+      setNotice({
+        kind: 'ok',
+        text: `已导入 ${out.added} 个连接${out.skipped > 0 ? `，跳过 ${out.skipped} 个无效项` : ''}；密码需重新填写`,
+      });
+      await reload();
+    } catch (e) {
+      setNotice({ kind: 'err', text: errorMessage(e) });
+    }
+  };
   const schemaVersion = useSchemaVersion((s) => s.version);
   const [stale, setStale] = useState(false);
 
@@ -527,6 +567,18 @@ export function ConnectionTree() {
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2">
         <span className="text-xs font-medium text-fg-muted">连接</span>
         <div className="ml-auto flex items-center gap-0.5">
+          <Button variant="ghost" size="icon" title="导入连接配置（不含密码）" onClick={() => void doImport()}>
+            <Upload size={14} />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            title="导出连接配置（不含密码）"
+            disabled={connections.length === 0}
+            onClick={() => void doExport()}
+          >
+            <Download size={14} />
+          </Button>
           <Button variant="ghost" size="icon" title="新建连接" onClick={() => setShowNew(true)}>
             <Plus size={14} />
           </Button>
@@ -535,6 +587,19 @@ export function ConnectionTree() {
           </Button>
         </div>
       </div>
+
+      {/* 导入/导出结果提示 */}
+      {notice && (
+        <div
+          className={cn(
+            'flex items-center gap-1.5 border-b border-border px-2 py-1.5 text-2xs',
+            notice.kind === 'ok' ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger'
+          )}
+        >
+          {notice.kind === 'ok' ? <CheckCircle2 size={11} /> : <XCircle size={11} />}
+          <span className="selectable">{notice.text}</span>
+        </div>
+      )}
 
       <div className="min-h-0 flex-1 overflow-y-auto py-1">
         {stale && (

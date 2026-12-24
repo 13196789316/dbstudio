@@ -334,6 +334,31 @@ app.whenReady().then(() => {
                   sql: `DROP TABLE tempdb.dbo.[${srcTable}]`,
                 });
                 console.log(`[e2e] ${t.name}: transfer 临时表已清理`);
+
+          // 连接配置导出/导入回环（不含密码）
+          try {
+            const expPath = `/tmp/dbstudio-e2e-conns-${Date.now().toString(36)}.json`;
+            const exp = await ipc.callRpc('conn.export', { path: expPath });
+            const imp = await ipc.callRpc('conn.import', { path: expPath });
+            const hasSecret = JSON.parse(await import('fs/promises').then((fs) => fs.readFile(expPath, 'utf8')))
+              .connections?.some((c: { hasSecret?: boolean }) => c.hasSecret);
+            console.log(
+              `[e2e] ${t.name}: 导出→导入回环 → 导出${exp.ok ? exp.result.count : '?'}个, 导入${imp.ok ? `${imp.result.added}新增/${imp.result.skipped}跳过` : '失败'}, 含密码=${hasSecret ? '❌有' : '✅无'}`
+            );
+            // 清理导入产生的副本
+            if (imp.ok) {
+              const list = await ipc.callRpc('conn.list', undefined);
+              if (list.ok) {
+                const all = list.result as { id: string }[];
+                for (const c of all) {
+                  if (c.id !== connId) await ipc.callRpc('conn.remove', { id: c.id });
+                }
+              }
+            }
+            await import('fs/promises').then((fs) => fs.unlink(expPath).catch(() => undefined));
+          } catch (e) {
+            console.error(`[e2e] ${t.name}: export/import EXCEPTION`, e);
+          }
               }
             }
           } catch (e) {
