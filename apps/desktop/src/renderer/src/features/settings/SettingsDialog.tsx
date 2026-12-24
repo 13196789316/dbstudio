@@ -1,16 +1,19 @@
 /**
  * 设置弹窗：外观 / 历史记录 / 关于
+ * 打开时快照当前设置；点「取消」或遮罩/× 回滚，点「保存」确认保留。
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { X, Palette, History, Info, Check } from 'lucide-react';
-import { cn } from '@dbstudio/ui-kit';
+import { Button, cn } from '@dbstudio/ui-kit';
 import {
   useSettings,
+  type AppSettings,
   type ThemeMode,
   type ScaleOption,
   SCALE_FACTOR,
   SQL_FONT_SIZE,
 } from '@/stores/settings';
+import logo from '../../assets/logo.png';
 
 interface Props {
   open: boolean;
@@ -21,11 +24,23 @@ type Tab = 'appearance' | 'history' | 'about';
 
 export function SettingsDialog({ open, onClose }: Props) {
   const [tab, setTab] = useState<Tab>('appearance');
+  const [snapshot, setSnapshot] = useState<AppSettings | null>(null);
+
+  // 打开时快照，供取消回滚
+  useEffect(() => {
+    if (open) setSnapshot(useSettings.getState().settings);
+  }, [open]);
 
   if (!open) return null;
 
+  const handleCancel = () => {
+    const snap = useSettings.getState().settings;
+    if (snapshot && snapshot !== snap) useSettings.getState().set(snapshot);
+    onClose();
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={handleCancel}>
       <div
         className="flex h-[520px] w-[720px] flex-col overflow-hidden rounded-lg border border-border bg-surface shadow-2xl"
         onClick={(e) => e.stopPropagation()}
@@ -33,7 +48,7 @@ export function SettingsDialog({ open, onClose }: Props) {
         {/* 头部 */}
         <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-4">
           <h2 className="text-sm font-semibold text-fg">设置</h2>
-          <button className="rounded p-1 text-fg-subtle hover:bg-surface-2" onClick={onClose}>
+          <button className="rounded p-1 text-fg-subtle hover:bg-surface-2" onClick={handleCancel}>
             <X size={15} />
           </button>
         </div>
@@ -70,6 +85,16 @@ export function SettingsDialog({ open, onClose }: Props) {
             {tab === 'history' && <HistorySection />}
             {tab === 'about' && <AboutSection />}
           </div>
+        </div>
+
+        {/* 底部：保存 / 取消 */}
+        <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-border px-4">
+          <Button variant="outline" size="md" onClick={handleCancel}>
+            取消
+          </Button>
+          <Button size="md" onClick={onClose}>
+            保存
+          </Button>
         </div>
       </div>
     </div>
@@ -188,7 +213,7 @@ function AboutSection() {
   return (
     <div className="space-y-5">
       <div className="flex items-center gap-3">
-        <img src="/src/assets/logo.png" alt="dbstudio" className="h-12 w-12 object-contain" />
+        <img src={logo} alt="dbstudio" className="h-12 w-12 object-contain" />
         <div>
           <div className="text-sm font-semibold text-fg">dbstudio</div>
           <div className="text-xs text-fg-muted">现代化数据库管理工具</div>

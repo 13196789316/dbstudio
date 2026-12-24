@@ -26,18 +26,17 @@ export const useTheme = create<ThemeState>((set, get) => ({
   mode: 'system',
   resolved: 'dark',
 
+  // 持久化统一由 settings.store 的 themeMode 承担（App 内双向同步），
+  // 这里只负责应用到 DOM，避免两处读写启动时互相覆盖。
   setMode(mode) {
     const resolved = resolve(mode);
     apply(resolved);
     set({ mode, resolved });
-    void window.dbapi?.uiStateSet('theme', mode);
   },
 
   async init() {
-    const saved = (await window.dbapi?.uiStateGet<ThemeMode>('theme')) ?? 'system';
-    const resolved = resolve(saved);
-    apply(resolved);
-    set({ mode: saved, resolved });
+    // 应用当前 mode（初始 system，settings.load 完成后经同步 effect 覆盖）
+    apply(resolve(get().mode));
 
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
       if (get().mode === 'system') {

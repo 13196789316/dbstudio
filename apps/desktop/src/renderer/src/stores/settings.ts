@@ -56,7 +56,19 @@ export const useSettings = create<SettingsState>((set, get) => ({
     try {
       const saved = await window.dbapi?.uiStateGet<AppSettings>('settings');
       if (saved) {
-        set({ settings: { ...DEFAULT_SETTINGS, ...saved }, loaded: true });
+        let merged: AppSettings = { ...DEFAULT_SETTINGS, ...saved };
+        if (!('themeMode' in saved)) {
+          // 旧版本主题存在独立的 uiState 'theme' 键，一次性迁移
+          const legacy = await window.dbapi?.uiStateGet<ThemeMode>('theme');
+          if (legacy) merged = { ...merged, themeMode: legacy };
+        }
+        set({ settings: merged, loaded: true });
+        return;
+      }
+      // 从未保存过设置：也尝试迁移旧主题键
+      const legacy = await window.dbapi?.uiStateGet<ThemeMode>('theme');
+      if (legacy) {
+        set({ settings: { ...DEFAULT_SETTINGS, themeMode: legacy }, loaded: true });
         return;
       }
     } catch {

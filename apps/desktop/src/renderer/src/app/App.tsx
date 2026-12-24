@@ -38,6 +38,24 @@ export function App() {
     applySqlFontSize(settings.sqlFontSize);
   }, [settings.uiScale, settings.sqlFontSize]);
 
+  // 主题同步：settings.themeMode ↔ theme store（设置弹窗改 themeMode 即生效；
+  // 标题栏切换主题则回写 settings，两边始终一致）
+  useEffect(() => {
+    if (useTheme.getState().mode !== settings.themeMode) {
+      useTheme.getState().setMode(settings.themeMode);
+    }
+  }, [settings.themeMode]);
+
+  useEffect(
+    () =>
+      useTheme.subscribe((s, prev) => {
+        if (s.mode !== prev.mode && useSettings.getState().settings.themeMode !== s.mode) {
+          useSettings.getState().set({ themeMode: s.mode });
+        }
+      }),
+    []
+  );
+
   // macOS 应用菜单 → 渲染进程（主进程 send，这里订阅）
   const openNewQuery = useCallback(() => {
     openTab({
