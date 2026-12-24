@@ -33,6 +33,7 @@ import { ExportDialog } from '@/features/export/ExportDialog';
 import { TableDataTab } from '@/features/table-data/TableDataTab';
 import { HistoryDialog } from '@/features/history/HistoryDialog';
 import { TableDesigner } from '@/features/table-designer/TableDesigner';
+import { DefinitionDesigner } from '@/features/table-designer/DefinitionDesigner';
 import { ErDiagram } from '@/features/er/ErDiagram';
 
 type ResultTab = 'result' | 'message' | 'plan';
@@ -53,12 +54,14 @@ export function EditorWorkspace() {
   const [showExport, setShowExport] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
 
-  // 当前连接（供方言与补全用）
+  // 当前连接（供方言与补全用）。
+  // 依赖 active.connId：应用启动后新建的连接也要能被找到，
+  // 否则 dialect 兜底成 mysql，给 MSSQL 连接生成错误方言的 SQL。
   const [connections, setConnections] = useState<ConnConfig[]>([]);
   const [catalog, setCatalog] = useState<EditorCatalog | undefined>();
   useEffect(() => {
     void rpc('conn.list', undefined).then(setConnections).catch(() => undefined);
-  }, []);
+  }, [active?.connId]);
 
   const conn = useMemo(
     () => connections.find((c) => c.id === active?.connId),
@@ -335,7 +338,16 @@ export function EditorWorkspace() {
           tables={active.erTables}
         />
       ) : active && active.kind === 'designer' && active.table && active.connId ? (
-        <TableDesigner connId={active.connId} table={active.table} isNew={active.isNew} />
+        active.objectKind && active.objectKind !== 'table' ? (
+          <DefinitionDesigner
+            connId={active.connId}
+            table={active.table}
+            objectKind={active.objectKind}
+            dialect={dialect}
+          />
+        ) : (
+          <TableDesigner connId={active.connId} table={active.table} isNew={active.isNew} />
+        )
       ) : active && active.kind === 'table' && active.table && active.connId ? (
         <TableDataTab connId={active.connId} table={active.table} dialect={dialect} />
       ) : active ? (

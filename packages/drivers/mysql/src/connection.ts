@@ -327,25 +327,48 @@ export class MysqlConnection implements Connection {
     throw notImplemented('loadCompletionCatalog');
   }
 
-  /** 对象 DDL：SHOW CREATE TABLE 原生返回 */
+  /** 对象 DDL：SHOW CREATE TABLE/VIEW 原生返回；过程/函数走 SHOW CREATE PROCEDURE/FUNCTION */
   async getCreateSql(
     schema: string,
     table: string
   ): Promise<{ ddl: string; source: 'server' | 'generated' }> {
     const tname = table.includes('.') ? table.split('.').pop()! : table;
+    const quoted = `\`${schema.replace(/`/g, '``')}\`.\`${tname.replace(/`/g, '``')}\``;
+
+    // 表 / 视图（SHOW CREATE TABLE 对视图也返回 Create View 列）
     try {
-      const [rowsRaw] = await this.wrap(
-        this.conn.query<Rows>(
-          `SHOW CREATE TABLE \`${schema.replace(/`/g, '``')}\`.\`${tname.replace(/`/g, '``')}\``
-        )
-      );
+      const [rowsRaw] = await this.wrap(this.conn.query<Rows>(`SHOW CREATE TABLE ${quoted}`));
       const rows = lowerRows(rowsRaw as Record<string, unknown>[]);
       const ddl = rows[0]?.['create table'] ?? rows[0]?.['create view'];
       if (ddl && String(ddl).trim()) {
         return { ddl: String(ddl).trim(), source: 'server' };
       }
     } catch {
-      /* 视图/存储过程用 SHOW CREATE 会失败 → 走生成 */
+      /* 不是表/视图 → 继续尝试过程/函数 */
+    }
+
+    // 存储过程
+    try {
+      const [rowsRaw] = await this.wrap(this.conn.query<Rows>(`SHOW CREATE PROCEDURE ${quoted}`));
+      const rows = lowerRows(rowsRaw as Record<string, unknown>[]);
+      const ddl = rows[0]?.['create procedure'];
+      if (ddl && String(ddl).trim()) {
+        return { ddl: String(ddl).trim(), source: 'server' };
+      }
+    } catch {
+      /* 不是存储过程 → 继续 */
+    }
+
+    // 函数
+    try {
+      const [rowsRaw] = await this.wrap(this.conn.query<Rows>(`SHOW CREATE FUNCTION ${quoted}`));
+      const rows = lowerRows(rowsRaw as Record<string, unknown>[]);
+      const ddl = rows[0]?.['create function'];
+      if (ddl && String(ddl).trim()) {
+        return { ddl: String(ddl).trim(), source: 'server' };
+      }
+    } catch {
+      /* 落到生成路径 */
     }
 
     const detail = await this.describeTable(schema, tname);
@@ -362,6 +385,10 @@ export class MysqlConnection implements Connection {
       isPrimaryKey: c.isPrimaryKey,
       isAutoIncrement: c.isAutoIncrement,
     }));
+    // 非表对象（过程/函数等）拿不到列时，宁可报错也不生成空 CREATE TABLE
+    if (columns.length === 0) {
+      throw new Error(`无法获取对象定义：${schema}.${tname}（可能无权限或对象类型不支持）`);
+    }
     const stmts = generateCreateTable(
       {
         columns,

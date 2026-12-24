@@ -221,7 +221,7 @@ function AboutSection() {
       </div>
 
       <div className="space-y-2 rounded border border-border bg-surface-2 px-4 py-3 text-xs">
-        <Row label="版本" value="0.1.0" />
+        <Row label="版本" value="0.1.1" />
         <Row label="作者" value="涛涛" />
         <Row label="联系方式" value="1206669525@qq.com" />
         <Row label="架构" value="Electron + React + TypeScript" />

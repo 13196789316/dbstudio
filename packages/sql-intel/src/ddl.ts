@@ -485,3 +485,63 @@ export function generateCreateTable(def: TableDef, d: Dialect, ref: TableRef): D
   }
   return out;
 }
+
+/* ------------------------------------------------------------------ */
+/* 对象定义 → 修改语句（设计视图/函数/存储过程的保存路径）                */
+/* ------------------------------------------------------------------ */
+
+export interface AlterPlan {
+  statements: string[];
+  label: string;
+  /** 需要用户确认的原因（如 DROP+CREATE 重建） */
+  danger?: string;
+}
+
+/**
+ * 把对象定义 SQL（CREATE ...）转成可执行的修改语句。
+ * - MSSQL：CREATE → ALTER（2008 R2 兼容，不用 2016+ 的 CREATE OR ALTER）
+ * - MySQL 视图：CREATE → CREATE OR REPLACE
+ * - MySQL 存储过程/函数：无 REPLACE，需 DROP IF EXISTS + CREATE 两步
+ */
+export function planAlterDefinition(sql: string, d: Dialect, ref: TableRef): AlterPlan {
+  const trimmed = sql.trim();
+
+  if (d === 'mssql') {
+    if (!/^CREATE\b/i.test(trimmed)) {
+      return {
+        statements: [trimmed],
+        label: '执行定义',
+        danger: '语句未以 CREATE 开头，无法自动转为 ALTER，请核对后再执行',
+      };
+    }
+    return { statements: [trimmed.replace(/^CREATE\b/i, 'ALTER')], label: '更新对象定义' };
+  }
+
+  // MySQL：头部 120 字符内出现 VIEW / PROCEDURE / FUNCTION 判型
+  const head = trimmed.slice(0, 160);
+  if (/\bVIEW\b/i.test(head)) {
+    return {
+      statements: [trimmed.replace(/^CREATE\b/i, 'CREATE OR REPLACE')],
+      label: '更新视图定义',
+    };
+  }
+  if (/\bPROCEDURE\b/i.test(head)) {
+    return {
+      statements: [`DROP PROCEDURE IF EXISTS ${qualify(d, ref)};`, trimmed],
+      label: '重建存储过程',
+      danger: 'MySQL 修改存储过程需先 DROP 再 CREATE（同名重建）',
+    };
+  }
+  if (/\bFUNCTION\b/i.test(head)) {
+    return {
+      statements: [`DROP FUNCTION IF EXISTS ${qualify(d, ref)};`, trimmed],
+      label: '重建函数',
+      danger: 'MySQL 修改函数需先 DROP 再 CREATE（同名重建）',
+    };
+  }
+  return {
+    statements: [trimmed],
+    label: '执行定义',
+    danger: '无法识别的对象类型（期望 VIEW / PROCEDURE / FUNCTION），请核对语句',
+  };
+}

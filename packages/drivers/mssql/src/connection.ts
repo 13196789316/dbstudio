@@ -489,7 +489,10 @@ export class MssqlConnection implements Connection {
     table: string
   ): Promise<{ ddl: string; source: 'server' | 'generated' }> {
     const [tschema, tname] = table.includes('.') ? table.split('.') : ['dbo', table];
-    const path = `[${schema.replace(/]/g, ']]')}].[${tschema.replace(/]/g, ']]')}]`;
+    const path =
+      `[${schema.replace(/]/g, ']]')}]` +
+      `.[${tschema.replace(/]/g, ']]')}]` +
+      `.[${tname.replace(/]/g, ']]')}]`;
 
     try {
       const { rows } = await this.runSql(
@@ -517,6 +520,10 @@ export class MssqlConnection implements Connection {
       isPrimaryKey: c.isPrimaryKey,
       isAutoIncrement: c.isAutoIncrement,
     }));
+    // 拿不到列的对象（过程/函数等且 OBJECT_DEFINITION 为 NULL）→ 报错而非生成空表
+    if (columns.length === 0) {
+      throw new Error(`无法获取对象定义：${schema}.${tschema}.${tname}（可能无权限或对象类型不支持）`);
+    }
     const stmts = generateCreateTable(
       {
         columns,

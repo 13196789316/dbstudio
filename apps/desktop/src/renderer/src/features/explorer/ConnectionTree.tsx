@@ -12,6 +12,8 @@ import {
   Table2,
   Trash2,
   Eye,
+  Braces,
+  Cog,
   AlertCircle,
   AlertTriangle,
   FileText,
@@ -37,6 +39,7 @@ import { useTransfer } from '@/stores/transfer';
 import { useDdlDrawer } from '@/stores/ddlDrawer';
 import { TreeDragPayload, TREE_DRAG_MIME } from '@/lib/dragdrop';
 import { NewConnectionDialog } from './NewConnectionDialog';
+import { NewViewDialog } from './NewViewDialog';
 
 type NodeKind = 'connection' | 'database' | 'category' | 'object';
 
@@ -62,6 +65,17 @@ interface TreeNode {
   };
 }
 
+/** 设计入口文案按对象类型区分 */
+function designTitle(kind?: string): string {
+  return kind === 'view'
+    ? '设计视图'
+    : kind === 'function'
+      ? '设计函数'
+      : kind === 'procedure'
+        ? '设计存储过程'
+        : '设计表';
+}
+
 export function ConnectionTree() {
   const [connections, setConnections] = useState<ConnConfig[]>([]);
   const [roots, setRoots] = useState<TreeNode[]>([]);
@@ -70,6 +84,8 @@ export function ConnectionTree() {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<string | null>(null);
   const [showNew, setShowNew] = useState(false);
+  /** 新增视图的目标数据库节点 */
+  const [newViewNode, setNewViewNode] = useState<TreeNode | null>(null);
   const [editingConn, setEditingConn] = useState<ConnConfig | null>(null);
   const [nodeFilter, setNodeFilter] = useState('');
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
@@ -144,6 +160,9 @@ export function ConnectionTree() {
         payload: { connId: c.id },
       }))
     );
+    // 根节点全部重建 → 清空展开态，避免残留 id 指向已无 children 的节点
+    //（否则显示展开箭头却既不加载也不渲染，需要点两下才能恢复）
+    setExpanded(new Set());
   }, []);
 
   const reload = useCallback(async () => {
@@ -192,6 +211,7 @@ export function ConnectionTree() {
           { id: `${node.id}/cat/table`, label: '表', kind: 'category', connId: node.connId, loadState: 'idle', payload: { connId: node.connId!, schema, kind: 'table' } },
           { id: `${node.id}/cat/view`, label: '视图', kind: 'category', connId: node.connId, loadState: 'idle', payload: { connId: node.connId!, schema, kind: 'view' } },
           { id: `${node.id}/cat/function`, label: '函数', kind: 'category', connId: node.connId, loadState: 'idle', payload: { connId: node.connId!, schema, kind: 'function' } },
+          { id: `${node.id}/cat/procedure`, label: '存储过程', kind: 'category', connId: node.connId, loadState: 'idle', payload: { connId: node.connId!, schema, kind: 'procedure' } },
         ];
       } else if (node.kind === 'category') {
         const { connId, schema, kind } = node.payload!;
@@ -268,17 +288,19 @@ export function ConnectionTree() {
     });
   };
 
-  /** 打开表设计器 Tab */
+  /** 打开表设计器 Tab（按对象类型分流：表→列设计，视图/函数/过程→定义编辑） */
   const openDesignerTab = (node: TreeNode) => {
     const ref = node.payload?.tableRef;
     if (!ref || !node.connId) return;
+    const objectKind = (node.payload?.kind as 'table' | 'view' | 'function' | 'procedure') ?? 'table';
     useWorkspace.getState().openTab({
       id: `design-${node.connId}-${ref.database}-${ref.schema ?? ''}-${ref.table}`,
-      title: `设计: ${ref.table}`,
+      title: `${designTitle(objectKind)}: ${ref.table}`,
       kind: 'designer',
       connId: node.connId,
       sql: '',
       table: ref,
+      objectKind,
     });
   };
 
@@ -393,6 +415,9 @@ export function ConnectionTree() {
         <ContextMenuItem onSelect={() => openNewTableTab(node)}>
           <Plus size={12} /> 新增表
         </ContextMenuItem>
+        <ContextMenuItem onSelect={() => setNewViewNode(node)}>
+          <Eye size={12} /> 新增视图
+        </ContextMenuItem>
         <ContextMenuItem onSelect={() => openErTab(node)}>
           <Share2 size={12} /> 生成 ER 图
         </ContextMenuItem>
@@ -425,7 +450,7 @@ export function ConnectionTree() {
           <ContextMenuShortcut>双击</ContextMenuShortcut>
         </ContextMenuItem>
         <ContextMenuItem onSelect={() => openDesignerTab(node)}>
-          <Pencil size={12} /> 设计表
+          <Pencil size={12} /> {designTitle(node.payload?.kind)}
         </ContextMenuItem>
         <ContextMenuItem
           onSelect={() => {
@@ -500,6 +525,11 @@ export function ConnectionTree() {
     setExpanded((s) => {
       const next = new Set(s);
       next.delete(node.id);
+      // 子孙展开态一并剪掉：children 已清空，残留展开 id 会导致
+      // 「箭头朝下但内容为空、点击反而折叠」的卡死状态
+      for (const id of [...next]) {
+        if (id.startsWith(`${node.id}/`)) next.delete(id);
+      }
       return next;
     });
     void loadChildren({ ...node, children: undefined, loadState: 'idle' });
@@ -568,6 +598,10 @@ export function ConnectionTree() {
           {node.kind === 'object' &&
             (node.id.includes('/cat/view') ? (
               <Eye size={13} className="shrink-0 text-fg-muted" />
+            ) : node.id.includes('/cat/function') ? (
+              <Braces size={13} className="shrink-0 text-fg-muted" />
+            ) : node.id.includes('/cat/procedure') ? (
+              <Cog size={13} className="shrink-0 text-fg-muted" />
             ) : (
               <Table2 size={13} className="shrink-0 text-fg-muted" />
             ))}
@@ -702,6 +736,21 @@ export function ConnectionTree() {
         onSaved={() => {
           setShowNew(false);
           void reload();
+        }}
+      />
+
+      <NewViewDialog
+        open={!!newViewNode}
+        onClose={() => setNewViewNode(null)}
+        connId={newViewNode?.connId ?? ''}
+        database={newViewNode?.payload?.schema ?? newViewNode?.label ?? ''}
+        dialect={
+          connections.find((c) => c.id === newViewNode?.connId)?.type === 'mysql'
+            ? 'mysql'
+            : 'mssql'
+        }
+        onCreated={() => {
+          if (newViewNode) refreshNode(newViewNode);
         }}
       />
 

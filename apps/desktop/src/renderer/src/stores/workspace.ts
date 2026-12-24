@@ -17,6 +17,8 @@ export interface EditorTab {
   table?: TableRef;
   /** kind === 'designer' 且为新建表模式 */
   isNew?: boolean;
+  /** kind === 'designer' 时的对象类型（表走列设计器，视图/函数/过程走定义编辑器） */
+  objectKind?: 'table' | 'view' | 'function' | 'procedure';
   /** 查询窗口当前激活的数据库（顶部下拉，SQL 里不写 USE） */
   database?: string;
   /** kind === 'er' 时只画这些表（不传则自动选取） */

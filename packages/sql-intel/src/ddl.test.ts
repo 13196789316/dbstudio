@@ -4,6 +4,7 @@ import {
   diffTable,
   generateDdl,
   generateCreateTable,
+  planAlterDefinition,
   assessRisk,
   isShrink,
   formatType,
@@ -225,4 +226,36 @@ test('MySQL 列类型与注释同改：只 MODIFY 一次', () => {
   assert.equal(modifyCount, 1, JSON.stringify(my));
   assert.match(my[0].sql, /varchar\(100\)/);
   assert.match(my[0].sql, /COMMENT '备注'/);
+});
+
+test('planAlterDefinition：MSSQL CREATE → ALTER', () => {
+  const p = planAlterDefinition('CREATE PROC [dbo].[p1] AS\nBEGIN\n  SELECT 1;\nEND', 'mssql', ref);
+  assert.equal(p.statements.length, 1);
+  assert.match(p.statements[0], /^ALTER PROC/i);
+  assert.equal(p.danger, undefined);
+});
+
+test('planAlterDefinition：MSSQL 非 CREATE 开头标记危险', () => {
+  const p = planAlterDefinition('ALTER PROC [dbo].[p1] AS BEGIN SELECT 1 END', 'mssql', ref);
+  assert.ok(p.danger);
+});
+
+test('planAlterDefinition：MySQL 视图 CREATE OR REPLACE（含 ALGORITHM 头）', () => {
+  const sql =
+    'CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`%` SQL SECURITY DEFINER VIEW `v1` AS select 1';
+  const p = planAlterDefinition(sql, 'mysql', ref);
+  assert.equal(p.statements.length, 1);
+  assert.match(p.statements[0], /^CREATE OR REPLACE ALGORITHM/);
+});
+
+test('planAlterDefinition：MySQL 存储过程 DROP+CREATE 两步', () => {
+  const p = planAlterDefinition('CREATE PROCEDURE `p1`()\nBEGIN\n  SELECT 1;\nEND', 'mysql', ref);
+  assert.equal(p.statements.length, 2);
+  assert.match(p.statements[0], /^DROP PROCEDURE IF EXISTS /);
+  assert.ok(p.danger);
+});
+
+test('planAlterDefinition：MySQL 函数识别', () => {
+  const p = planAlterDefinition('CREATE FUNCTION `f1`(x INT) RETURNS INT BEGIN RETURN x; END', 'mysql', ref);
+  assert.match(p.statements[0], /^DROP FUNCTION IF EXISTS /);
 });
