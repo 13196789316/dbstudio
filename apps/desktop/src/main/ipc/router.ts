@@ -146,17 +146,45 @@ export function setupIpc(deps: RouterDeps): IpcApi {
       return { path: res.canceled || !res.filePaths[0] ? null : res.filePaths[0] };
     },
 
-    /* 连接配置导入/导出（不含密码——safeStorage 密文绑机器，导出无意义且有风险） */
+    /* 连接配置导入/导出
+     * passwordMode:
+     *   none      — 不含密码
+     *   ciphertext— 本机 safeStorage 密文（仅同机恢复）
+     *   plaintext — 明文密码（跨机器可用；文件泄露即密码泄露） */
     'conn.export': async (params) => {
       const { writeFile } = await import('fs/promises');
-      const { path } = params as { path: string };
+      const { path, passwordMode } = params as {
+        path: string;
+        passwordMode?: 'none' | 'ciphertext' | 'plaintext';
+      };
+      const mode = passwordMode ?? 'none';
       const conns = store.listConnections();
       const payload = {
         app: 'dbstudio',
         version: 1,
         exportedAt: new Date().toISOString(),
-        note: '不含密码；导入后需重新填写各连接的密码',
-        connections: conns.map(({ hasSecret: _hs, ...cfg }) => cfg),
+        note:
+          mode === 'plaintext'
+            ? '含明文密码！文件请勿外传，泄露即所有数据库密码泄露'
+            : mode === 'ciphertext'
+              ? '含本机加密密码，仅本机导入可恢复；跨机器导入会自动丢弃'
+              : '不含密码；导入后需重新填写',
+        passwordMode: mode,
+        connections: conns.map((c) => {
+          const stored = store.getConnection(c.id);
+          const { hasSecret: _hs, ...cfg } = c;
+          if (mode === 'plaintext' && stored?.secretEnc) {
+            try {
+              return { ...cfg, password: credentials.decrypt(stored.secretEnc) };
+            } catch {
+              /* 解不开就不带 */
+            }
+          }
+          if (mode === 'ciphertext' && stored?.secretEnc) {
+            return { ...cfg, secretEnc: stored.secretEnc.toString('base64') };
+          }
+          return cfg;
+        }),
       };
       await writeFile(path, JSON.stringify(payload, null, 2), 'utf8');
       return { count: conns.length };
@@ -172,22 +200,42 @@ export function setupIpc(deps: RouterDeps): IpcApi {
       const existing = new Set(store.listConnections().map((c) => c.id));
       let added = 0;
       let skipped = 0;
+      let passwordsRestored = 0;
       for (const item of list) {
-        const parsed = ConnConfigSchema.safeParse(item);
+        const {
+          secretEnc: encB64,
+          password: plainPw,
+          ...rest
+        } = item as Record<string, unknown> & { secretEnc?: string; password?: string };
+        const parsed = ConnConfigSchema.safeParse(rest);
         if (!parsed.success) {
           skipped++;
           continue;
         }
         const cfg = parsed.data;
         if (existing.has(cfg.id)) {
-          // 同名 ID 冲突 → 换新 ID 导入（保留原连接）
           cfg.id = `conn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
         }
-        store.saveConnection(cfg);
+        // 明文密码 → 本机加密存储；密文 → 尝试解密验证（跨机器会失败）
+        let secretEnc: Buffer | undefined;
+        if (plainPw && credentials.isEncryptionAvailable()) {
+          secretEnc = credentials.encrypt(plainPw);
+          passwordsRestored++;
+        } else if (encB64) {
+          try {
+            const buf = Buffer.from(encB64, 'base64');
+            credentials.decrypt(buf);
+            secretEnc = buf;
+            passwordsRestored++;
+          } catch {
+            secretEnc = undefined;
+          }
+        }
+        store.saveConnection(cfg, secretEnc);
         existing.add(cfg.id);
         added++;
       }
-      return { added, skipped };
+      return { added, skipped, passwordsRestored };
     },
   };
 
@@ -227,9 +275,15 @@ export function setupIpc(deps: RouterDeps): IpcApi {
             return { id, ok: false, error: toAppError(e) };
           }
         }
+        // conn.test 自带配置（不带 connId）；取消类只带 streamId
+        const noConnMethods = new Set([
+          'sys.echo',
+          'conn.test',
+          'db.cancel',
+          'export.cancel',
+          'transfer.cancel',
+        ]);
         let conn: ConnConfigWithSecret | undefined;
-        // 取消类方法只带 streamId，不需要连接配置
-        const noConnMethods = new Set(['sys.echo', 'db.cancel', 'export.cancel', 'transfer.cancel']);
         if (!noConnMethods.has(method)) {
           const connId = (v.data as { connId?: string })?.connId;
           if (!connId) {
@@ -243,6 +297,17 @@ export function setupIpc(deps: RouterDeps): IpcApi {
             conn = resolveConn(connId);
           } catch (e) {
             return { id, ok: false, error: toAppError(e) };
+          }
+        } else if (method === 'conn.test') {
+          // conn.test：对话框里带明文密码；已有连接则只有 id，从存储解密补上
+          const p = v.data as { id?: string; password?: string };
+          if (!p.password && p.id) {
+            try {
+              conn = resolveConn(p.id);
+              v.data = { ...(v.data as Record<string, unknown>), password: conn.password };
+            } catch {
+              /* 无存储密码 → 保持原样（会以空密码尝试并失败） */
+            }
           }
         }
         return await dbhost.invoke({ id, method, params: v.data }, conn);

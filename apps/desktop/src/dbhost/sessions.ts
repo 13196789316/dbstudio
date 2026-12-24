@@ -35,8 +35,17 @@ class Pool {
   private waiters: ((c: Connection) => void)[] = [];
   private total = 0;
   private creating = 0;
+  /** 最新配置——用户可能刚改过密码，新连接必须用最新的 */
+  private config: ConnConfigWithSecret;
 
-  constructor(private readonly config: ConnConfigWithSecret) {}
+  constructor(config: ConnConfigWithSecret) {
+    this.config = config;
+  }
+
+  /** 用最新配置建新连接（已建立的空闲连接继续复用，它们已认证） */
+  updateConfig(config: ConnConfigWithSecret): void {
+    this.config = config;
+  }
 
   async acquire(): Promise<Connection> {
     const c = this.idle.pop();
@@ -61,7 +70,7 @@ class Pool {
     }
     // 池满：排队等归还
     return new Promise((resolve) => {
-      this.waiters.push(resolve as never);
+      this.waiters.push(resolve);
     });
   }
 
@@ -105,6 +114,9 @@ class SessionRegistry {
     if (!p) {
       p = new Pool(config);
       this.pools.set(config.id, p);
+    } else {
+      // 关键：用户可能刚改过密码/配置，新连接必须用最新配置
+      p.updateConfig(config);
     }
     return p;
   }
@@ -144,7 +156,7 @@ export async function withSession<T>(
   } catch (e) {
     const err = toAppError(e) as AppError;
     // 连接层错误（掉线/状态错乱）→ 丢弃，下次重新建连
-    if (err.code === 'ERR_CONN_LOST' || /LoggedIn state/i.test(err.message)) {
+    if (err.code === 'ERR_CONN_LOST' || err.code === 'ERR_AUTH' || /LoggedIn state/i.test(err.message)) {
       sessions.discard(config.id, conn);
     } else {
       sessions.release(config.id, conn);

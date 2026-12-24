@@ -27,8 +27,8 @@ export type RpcResponse =
   | { id: string; ok: false; error: AppError };
 
 export type StreamEvent =
-  | { streamId: string; type: 'meta'; meta: ResultSetMeta }
-  | { streamId: string; type: 'chunk'; rows: RowBatch }
+  | { streamId: string; type: 'meta'; meta: ResultSetMeta; resultSetIndex?: number }
+  | { streamId: string; type: 'chunk'; rows: RowBatch; resultSetIndex?: number }
   | { streamId: string; type: 'progress'; loaded: number; done?: number }
   | {
       streamId: string;
@@ -84,14 +84,15 @@ export interface RpcContract {
   'conn.remove': { params: { id: string }; result: undefined };
   'conn.test': { params: ConnConfig & { password?: string }; result: ServerInfo };
 
-  /* 连接配置导入/导出（不含密码） */
+  /* 连接配置导入/导出
+   * passwordMode: none=不含密码 | ciphertext=本机加密密文(仅同机恢复) | plaintext=明文(跨机器) */
   'conn.export': {
-    params: { path: string };
+    params: { path: string; passwordMode?: 'none' | 'ciphertext' | 'plaintext' };
     result: { count: number };
   };
   'conn.import': {
     params: { path: string };
-    result: { added: number; skipped: number };
+    result: { added: number; skipped: number; passwordsRestored: number };
   };
 
   /* 元数据 */
@@ -271,7 +272,10 @@ export const RpcParamSchemas: { [M in RpcMethod]?: z.ZodTypeAny } = {
   'conn.save': ConnConfigSchema.extend({ password: z.string().optional() }),
   'conn.remove': z.object({ id: z.string().min(1) }),
   'conn.test': ConnConfigSchema.extend({ password: z.string().optional() }),
-  'conn.export': z.object({ path: z.string().min(1) }),
+  'conn.export': z.object({
+    path: z.string().min(1),
+    passwordMode: z.enum(['none', 'ciphertext', 'plaintext']).optional(),
+  }),
   'conn.import': z.object({ path: z.string().min(1) }),
   'meta.databases': z.object({ connId: z.string().min(1) }),
   'meta.objects': z.object({

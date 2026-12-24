@@ -61,7 +61,12 @@ const dbapi: DbApi = {
       params,
     })) as { ok: true; result: unknown } | { ok: false; error: AppError };
     if (resp.ok) return resp.result as never;
-    throw resp.error;
+    // 包成 Error 抛出：message 一定能跨 IPC 存活，
+    // 其余字段（code/retriable/hint）尽量保留
+    const e = resp.error;
+    const err = new Error(e.message) as unknown as AppError;
+    Object.assign(err, e);
+    throw err;
   },
 
   async stream(method, params) {

@@ -1,11 +1,18 @@
 import { app, BrowserWindow, Menu, nativeImage, shell } from 'electron';
 import { join } from 'path';
+import { tmpdir } from 'os';
 import { DbHostManager } from './dbhost-manager';
 import { LocalStore } from './localdb/store';
 import { setupIpc } from './ipc/router';
 import { credentials } from './credentials';
 
 const isDev = !!process.env.VITE_DEV_SERVER_URL || process.env.NODE_ENV === 'development';
+
+// E2E 自检必须用独立的 userData —— 绝不碰用户真实连接/历史
+// （此前 E2E 与用户共用存储并清理，导致用户连接被误删）
+if (process.env.DBSTUDIO_E2E_TARGETS) {
+  app.setPath('userData', join(tmpdir(), `dbstudio-e2e-${process.pid}`));
+}
 
 let mainWindow: BrowserWindow | null = null;
 const dbhost = new DbHostManager();
@@ -335,22 +342,113 @@ app.whenReady().then(() => {
                 });
                 console.log(`[e2e] ${t.name}: transfer 临时表已清理`);
 
-          // 连接配置导出/导入回环（不含密码）
+          // 多结果集：两条 SELECT 应返回两组 meta
+          try {
+            const multi = await new Promise<string>((resolve) => {
+              let metaCount = 0;
+              let rows = 0;
+              void ipc
+                .callStream(
+                  'db.query',
+                  {
+                    connId,
+                    req: { sql: 'SELECT 1 AS first_val; SELECT 2 AS second_val; SELECT 3 AS third_val' },
+                  },
+                  (evt) => {
+                    if (evt.type === 'meta') metaCount++;
+                    if (evt.type === 'chunk') rows += evt.rows.rowCount;
+                    if (evt.type === 'end')
+                      resolve(`meta=${metaCount} 组, rows=${rows} ${metaCount === 3 ? '✅' : '❌'}`);
+                    if (evt.type === 'error') resolve(`ERR:${evt.error.message}`);
+                  }
+                )
+                .catch((e) => resolve(`ERR:${e}`));
+            });
+            console.log(`[e2e] ${t.name}: 多结果集 → ${multi}`);
+          } catch (e) {
+            console.error(`[e2e] ${t.name}: multi-set EXCEPTION`, e);
+          }
+
+          // 池配置更新验证：错密码存 → 展开失败 → 改存正确密码 → 再展开应成功
+          // （复现「输入密码保存不生效」的场景，验证 Pool 用最新配置）
+          try {
+            const poolId = `e2e-pool-${Date.now().toString(36)}`;
+            // 1) 用错误密码保存
+            await ipc.callRpc('conn.save', {
+              id: poolId,
+              name: '池配置测试',
+              type: t.type,
+              host: t.host,
+              port: t.port,
+              user: t.user,
+              database: t.database,
+              password: 'WRONG_PASSWORD_XYZ',
+            });
+            const fail1 = await ipc.callRpc('meta.databases', { connId: poolId });
+            const failMsg = fail1.ok ? '❌ 不应成功' : `✅ 按预期失败: ${(fail1.error as { message: string }).message.slice(0, 30)}`;
+
+            // 2) 改存正确密码（同 ID）
+            await ipc.callRpc('conn.save', {
+              id: poolId,
+              name: '池配置测试',
+              type: t.type,
+              host: t.host,
+              port: t.port,
+              user: t.user,
+              database: t.database,
+              password: t.password,
+            });
+            const ok2 = await ipc.callRpc('meta.databases', { connId: poolId });
+            const okMsg = ok2.ok
+              ? `✅ 改密码后立即生效（${(ok2.result as unknown[]).length} 个库）`
+              : `❌ 仍失败: ${(ok2.error as { message: string }).message.slice(0, 40)}`;
+
+            console.log(`[e2e] ${t.name}: 池配置更新 → ${failMsg} | ${okMsg}`);
+            await ipc.callRpc('conn.remove', { id: poolId });
+          } catch (e) {
+            console.error(`[e2e] ${t.name}: pool test EXCEPTION`, e);
+          }
+
+          // 连接配置导出/导入回环 + 密码真实恢复验证
           try {
             const expPath = `/tmp/dbstudio-e2e-conns-${Date.now().toString(36)}.json`;
-            const exp = await ipc.callRpc('conn.export', { path: expPath });
+            const exp = await ipc.callRpc('conn.export', {
+              path: expPath,
+              passwordMode: 'plaintext',
+            });
             const imp = await ipc.callRpc('conn.import', { path: expPath });
-            const hasSecret = JSON.parse(await import('fs/promises').then((fs) => fs.readFile(expPath, 'utf8')))
-              .connections?.some((c: { hasSecret?: boolean }) => c.hasSecret);
-            console.log(
-              `[e2e] ${t.name}: 导出→导入回环 → 导出${exp.ok ? exp.result.count : '?'}个, 导入${imp.ok ? `${imp.result.added}新增/${imp.result.skipped}跳过` : '失败'}, 含密码=${hasSecret ? '❌有' : '✅无'}`
-            );
-            // 清理导入产生的副本
-            if (imp.ok) {
+            const expCount = exp.ok ? (exp.result as { count: number }).count : '?';
+            const impInfo = imp.ok
+              ? (imp.result as { added: number; skipped: number; passwordsRestored: number })
+              : null;
+
+            // 找到刚导入的连接（非原 connId），用恢复的密码真实测试连接
+            let testResult = '未测';
+            if (impInfo && impInfo.passwordsRestored > 0) {
               const list = await ipc.callRpc('conn.list', undefined);
               if (list.ok) {
                 const all = list.result as { id: string }[];
-                for (const c of all) {
+                const imported = all.find((c) => c.id !== connId);
+                if (imported) {
+                  const t2 = await ipc.callRpc('conn.test', imported as never);
+                  testResult = t2.ok
+                    ? `✅ 明文密码导入后真实连接成功（${(t2.result as { latencyMs: number }).latencyMs}ms）`
+                    : `❌ 连接失败: ${(t2.error as { message: string }).message}`;
+                }
+              }
+            }
+            // 校验 JSON 里确实是明文 password 字段
+            const fileHasPw = JSON.parse(await import('fs/promises').then((fs) => fs.readFile(expPath, 'utf8')))
+              .connections?.some((c: { password?: string }) => typeof c.password === 'string');
+            console.log(
+              `[e2e] ${t.name}: 明文导出→导入回环 → 导出${expCount}个, 导入${impInfo ? `${impInfo.added}新增/${impInfo.passwordsRestored}恢复密码` : '失败'}, JSON含明文password=${fileHasPw ? '是' : '否'} | ${testResult}`
+            );
+            // 清理导入产生的副本
+            if (imp.ok) {
+              const list2 = await ipc.callRpc('conn.list', undefined);
+              if (list2.ok) {
+                const all2 = list2.result as { id: string }[];
+                for (const c of all2) {
                   if (c.id !== connId) await ipc.callRpc('conn.remove', { id: c.id });
                 }
               }

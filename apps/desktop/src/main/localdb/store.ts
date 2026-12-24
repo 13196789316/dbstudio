@@ -3,7 +3,7 @@
  * 后续可替换为 better-sqlite3 实现（spec §14.1），调用方无感。
  */
 import { app } from 'electron';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import type { ConnConfig } from '@dbstudio/shared';
 
@@ -66,6 +66,15 @@ export class LocalStore {
             c.secretEnc = Buffer.from(raw2.data);
           }
         }
+        // 防误清空：主文件连接为空但备份有 → 自动恢复
+        if (this.data.connections.length === 0) {
+          const bak = this.readBackup();
+          if (bak.length > 0) {
+            console.warn(`[localdb] 主存储连接为空，从备份恢复 ${bak.length} 个`);
+            this.data.connections = bak;
+            this.persist();
+          }
+        }
       }
     } catch (e) {
       console.error('[localdb] load failed, starting empty:', e);
@@ -73,10 +82,49 @@ export class LocalStore {
     }
   }
 
-  /** 原子写：先写临时文件再 rename，避免中途崩溃损坏 */
+  /** 读取 .bak 中的连接（防误清空恢复） */
+  private readBackup(): StoredConnection[] {
+    try {
+      const bakPath = `${this.path}.bak`;
+      if (!existsSync(bakPath)) return [];
+      const parsed = JSON.parse(readFileSync(bakPath, 'utf8')) as Partial<StoreShape>;
+      const conns = parsed.connections ?? [];
+      for (const c of conns) {
+        if (c.secretEnc && typeof c.secretEnc === 'object' && 'data' in (c.secretEnc as object)) {
+          const raw2 = c.secretEnc as unknown as { data: number[] };
+          c.secretEnc = Buffer.from(raw2.data);
+        }
+      }
+      return conns;
+    } catch {
+      return [];
+    }
+  }
+
+  /** 主文件当前连接数（备份决策用） */
+  private readDiskCount(): number {
+    try {
+      if (!existsSync(this.path)) return 0;
+      const parsed = JSON.parse(readFileSync(this.path, 'utf8')) as Partial<StoreShape>;
+      return parsed.connections?.length ?? 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  /** 原子写：连接数不减时滚动 .bak，防止误清空后无法恢复 */
   private persist(): void {
     const dir = dirname(this.path);
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+    const prevCount = this.readDiskCount();
+    // 连接变多/不变 → 滚动备份；变少（可能误删/清空）→ 保留旧备份
+    if (this.data.connections.length >= prevCount && existsSync(this.path)) {
+      try {
+        copyFileSync(this.path, `${this.path}.bak`);
+      } catch {
+        /* 备份失败不阻断写入 */
+      }
+    }
     const tmp = `${this.path}.tmp`;
     writeFileSync(tmp, JSON.stringify(this.data, null, 2), 'utf8');
     renameSync(tmp, this.path);

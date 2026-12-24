@@ -493,18 +493,29 @@ async function runQueryStream(
 
     const stream = await c.query({ ...req, sql, params }, ctrl.signal);
 
-    emit({
-      streamId,
-      type: 'meta',
-      meta: { ...stream.meta, ...planMeta },
-    });
-
     let loaded = 0;
-    for await (const chunk of stream.chunks()) {
+    let firstMeta = true;
+    for await (const item of stream.events()) {
       if (ctrl.signal.aborted) break;
-      loaded += chunk.batch.rowCount;
-      emit({ streamId, type: 'chunk', rows: chunk.batch });
-      emit({ streamId, type: 'progress', loaded });
+      if (item.type === 'meta') {
+        // 多结果集：每个 meta 带 resultSetIndex，渲染层分组显示
+        emit({
+          streamId,
+          type: 'meta',
+          meta: firstMeta ? { ...item.meta, ...planMeta } : item.meta,
+          resultSetIndex: item.resultSetIndex,
+        });
+        firstMeta = false;
+      } else {
+        loaded += item.batch.rowCount;
+        emit({
+          streamId,
+          type: 'chunk',
+          rows: item.batch,
+          resultSetIndex: item.resultSetIndex,
+        });
+        emit({ streamId, type: 'progress', loaded });
+      }
     }
 
     if (ctrl.signal.aborted) {

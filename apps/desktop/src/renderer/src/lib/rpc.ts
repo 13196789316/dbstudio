@@ -51,5 +51,12 @@ export async function rpcStream(
 export function errorMessage(e: unknown): string {
   if (e instanceof RpcError) return e.hint ? `${e.message}（${e.hint}）` : e.message;
   if (e instanceof Error) return e.message;
+  // 跨 IPC 的 AppError 是结构化克隆后的普通对象（不是 Error 实例），
+  // 必须按字段取，否则 String(e) 变成 "[object Object]"
+  if (e && typeof e === 'object' && 'message' in e) {
+    const err = e as { message: string; hint?: string; detail?: string };
+    if (err.hint) return `${err.message}（${err.hint}）`;
+    return err.message;
+  }
   return String(e);
 }

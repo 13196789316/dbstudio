@@ -50,14 +50,19 @@ const BATCH_ROWS = 1000;
 /* 简易异步队列：tedious row 事件 → AsyncIterable<RowBatch>              */
 /* ------------------------------------------------------------------ */
 
-class BatchQueue {
-  private buffer: RowBatch[] = [];
+/** 流式事件队列：多结果集时 meta 与 chunk 交替产出 */
+type QueueItem =
+  | { type: 'meta'; meta: ResultSetMeta; resultSetIndex: number }
+  | { type: 'chunk'; batch: RowBatch; resultSetIndex: number };
+
+class ItemQueue {
+  private buffer: QueueItem[] = [];
   private ended = false;
   private failure: AppError | null = null;
   private waiters: (() => void)[] = [];
 
-  push(b: RowBatch): void {
-    this.buffer.push(b);
+  push(item: QueueItem): void {
+    this.buffer.push(item);
     this.wake();
   }
 
@@ -78,15 +83,19 @@ class BatchQueue {
     for (const w of ws) w();
   }
 
-  async *chunks(): AsyncIterable<QueryStreamChunk> {
+  async *events(): AsyncIterable<QueueItem> {
     while (true) {
-      while (this.buffer.length > 0) {
-        const b = this.buffer.shift()!;
-        yield { batch: b };
-      }
+      while (this.buffer.length > 0) yield this.buffer.shift()!;
       if (this.failure) throw this.failure;
       if (this.ended) return;
       await new Promise<void>((r) => this.waiters.push(r));
+    }
+  }
+
+  /** 仅 chunk（导出/传输用，向后兼容） */
+  async *chunks(): AsyncIterable<QueryStreamChunk> {
+    for await (const item of this.events()) {
+      if (item.type === 'chunk') yield { batch: item.batch };
     }
   }
 }
@@ -592,9 +601,11 @@ export class MssqlConnection implements Connection {
   async query(req: QueryRequest, signal: AbortSignal): Promise<QueryStream> {
     await this.ensureDatabase(req.database);
     const { sql: rewritten } = toAtParams(req.sql);
-    const queue = new BatchQueue();
+    const queue = new ItemQueue();
     const acc = new ColumnAccumulator();
     let totalRows = 0;
+    let resultSetIndex = -1; // 当前结果集编号
+    let seenMeta = false;
 
     const request = new tedious.Request(rewritten, (err) => {
       this.activeRequests.delete(request);
@@ -602,9 +613,10 @@ export class MssqlConnection implements Connection {
         queue.fail(normalizeError(err));
         return;
       }
+      // 收尾：最后一个结果集的剩余行
       const tail = acc.flush();
       if (tail) {
-        queue.push(tail);
+        queue.push({ type: 'chunk', batch: tail, resultSetIndex });
         totalRows += tail.rowCount;
       }
       queue.end();
@@ -615,11 +627,23 @@ export class MssqlConnection implements Connection {
     let meta: ResultSetMeta | null = null;
     const ev = request as unknown as { on(ev: string, cb: (arg: unknown) => void): void };
     ev.on('columnMetadata', (cols: unknown) => {
+      // 多结果集：新的 columnMetadata = 上一个结果集结束，切换索引
+      if (seenMeta) {
+        const prev = acc.flush();
+        if (prev) {
+          queue.push({ type: 'chunk', batch: prev, resultSetIndex });
+          totalRows += prev.rowCount;
+        }
+      }
+      seenMeta = true;
+      resultSetIndex++;
       acc.setColumns(cols as TediousColumn[]);
-      meta = {
+      const m: ResultSetMeta = {
         columns: acc.meta,
         pagingStrategy: 'stream-all',
       };
+      meta = m;
+      queue.push({ type: 'meta', meta: m, resultSetIndex });
     });
 
     ev.on('row', (row: unknown) => {
@@ -627,7 +651,7 @@ export class MssqlConnection implements Connection {
       totalRows++;
       if (acc.pending >= BATCH_ROWS) {
         const batch = acc.flush();
-        if (batch) queue.push(batch);
+        if (batch) queue.push({ type: 'chunk', batch, resultSetIndex });
       }
     });
 
@@ -647,6 +671,7 @@ export class MssqlConnection implements Connection {
 
     return {
       meta: meta ?? { columns: [], pagingStrategy: 'stream-all' },
+      events: () => queue.events(),
       chunks: () => queue.chunks(),
       cancel: async () => {
         signal.removeEventListener('abort', onAbort);

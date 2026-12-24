@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Activity, CheckCircle2, XCircle, Loader2 } from 'lucide-react';
-import { rpc } from '@/lib/rpc';
+import { rpc, errorMessage } from '@/lib/rpc';
 import { useTheme } from '@/stores/theme';
 import type { SysPingResult } from '@dbstudio/shared';
 
@@ -16,7 +16,7 @@ export function StatusBar() {
       setPing(await rpc('sys.ping', undefined));
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setChecking(false);
     }

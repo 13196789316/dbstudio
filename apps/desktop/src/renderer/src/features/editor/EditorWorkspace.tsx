@@ -41,7 +41,7 @@ export function EditorWorkspace() {
   const { tabs, activeTabId, setActive, closeTab, updateSql } = useWorkspace();
   const active = tabs.find((t) => t.id === activeTabId);
 
-  const { result, run, cancel } = useQueryResult();
+  const { result, meta, batches, rowCount, run, cancel, setActiveSet } = useQueryResult();
   const editorRef = useRef<SqlEditorHandle>(null);
   const [plan, setPlan] = useState<{ nodes: PlanNode[]; dialect: 'mssql' | 'mysql'; durationMs: number } | null>(null);
   const [explaining, setExplaining] = useState(false);
@@ -85,26 +85,28 @@ export function EditorWorkspace() {
     };
   }, [active?.connId]);
 
-  // 选中连接后拉补全目录（表 → 列）
+  // 补全目录：跟随当前 Tab 选中的库（不是字母序第一个库）
   useEffect(() => {
     if (!active?.connId) return;
     let alive = true;
     (async () => {
       try {
-        const dbs = await rpc('meta.databases', { connId: active.connId! });
-        const tables: Record<string, string[]> = {};
-        const first = dbs[0]?.name;
-        if (first) {
-          const objs = await rpc('meta.objects', {
-            connId: active.connId!,
-            schema: first,
-            kind: 'table',
-          });
-          for (const o of objs.slice(0, 300)) {
-            tables[o.name] = [];
-          }
-          if (alive) setCatalog({ tables, defaultSchema: first });
+        let db = active.database;
+        if (!db) {
+          const dbs = await rpc('meta.databases', { connId: active.connId! });
+          db = dbs[0]?.name;
         }
+        if (!db) return;
+        const objs = await rpc('meta.objects', {
+          connId: active.connId!,
+          schema: db,
+          kind: 'table',
+        });
+        const tables: Record<string, string[]> = {};
+        for (const o of objs.slice(0, 500)) {
+          tables[o.name] = [];
+        }
+        if (alive) setCatalog({ tables, defaultSchema: db });
       } catch {
         /* 补全目录失败不影响编辑 */
       }
@@ -112,7 +114,7 @@ export function EditorWorkspace() {
     return () => {
       alive = false;
     };
-  }, [active?.connId]);
+  }, [active?.connId, active?.database]);
 
   // 查询状态变化 → 切到结果/消息标签
   useEffect(() => {
@@ -162,7 +164,7 @@ export function EditorWorkspace() {
         connectionId: active.connId,
         sql: active.sql.slice(0, 4000),
         durationMs: result.durationMs ?? undefined,
-        rowCount: result.rowCount,
+        rowCount: rowCount,
         success: true,
       });
     }
@@ -174,7 +176,7 @@ export function EditorWorkspace() {
         errorMessage: result.error.message,
       });
     }
-  }, [result.status, result.durationMs, result.rowCount, result.error, active?.connId, active?.sql]);
+  }, [result.status, result.durationMs, rowCount, result.error, active?.connId, active?.sql]);
 
   const running = result.status === 'running' || result.status === 'streaming';
 
@@ -375,7 +377,7 @@ export function EditorWorkspace() {
             <Button
               variant="secondary"
               size="sm"
-              disabled={!result.batches.length}
+              disabled={!batches.length}
               onClick={() => setShowExport(true)}
             >
               <FileDown size={13} /> 导出
@@ -419,9 +421,9 @@ export function EditorWorkspace() {
 
             <div className="ml-auto flex items-center gap-3 text-2xs text-fg-muted">
               {result.durationMs !== null && <span>{result.durationMs} ms</span>}
-              {result.rowCount > 0 && (
+              {rowCount > 0 && (
                 <span className="flex items-center gap-1">
-                  <Table2 size={11} /> {result.rowCount.toLocaleString()} 行
+                  <Table2 size={11} /> {rowCount.toLocaleString()} 行
                 </span>
               )}
               {result.status === 'done' && (
@@ -505,10 +507,30 @@ export function EditorWorkspace() {
 
           {/* 结果区 */}
           <div className="flex min-h-0 flex-[2] flex-col border-t border-border bg-surface">
+            {/* 多结果集子标签 */}
+            {result.resultSets.length > 1 && (
+              <div className="flex h-7 shrink-0 items-center gap-1 border-b border-border bg-surface-2/50 px-2">
+                {result.resultSets.map((rs, i) => (
+                  <button
+                    key={i}
+                    className={cn(
+                      'rounded px-2 py-0.5 text-2xs',
+                      result.activeSet === i
+                        ? 'bg-accent/10 text-accent'
+                        : 'text-fg-muted hover:bg-surface-2'
+                    )}
+                    onClick={() => setActiveSet(i)}
+                  >
+                    结果集 {i + 1}
+                    <span className="ml-1 opacity-60">{rs.rowCount.toLocaleString()} 行</span>
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="flex h-8 shrink-0 items-center gap-1 border-b border-border px-2">
               {(
                 [
-                  ['result', `结果集${result.rowCount ? ` (${result.rowCount.toLocaleString()})` : ''}`],
+                  ['result', `结果集${rowCount ? ` (${rowCount.toLocaleString()})` : ''}`],
                   ['message', '消息'],
                   ['plan', '执行计划'],
                 ] as [ResultTab, string][]
@@ -548,7 +570,7 @@ export function EditorWorkspace() {
                     variant="ghost"
                     size="sm"
                     className="h-6 px-2 text-2xs"
-                    disabled={result.rowCount < PAGE_SIZE}
+                    disabled={rowCount < PAGE_SIZE}
                     onClick={() => {
                       const p = page + 1;
                       setPage(p);
@@ -611,7 +633,7 @@ export function EditorWorkspace() {
                   )}
                   {result.status === 'done' && (
                     <div className="text-2xs text-fg-subtle">
-                      分页策略：{result.meta?.pagingStrategy ?? 'stream-all'}
+                      分页策略：{meta?.pagingStrategy ?? 'stream-all'}
                       {result.unstableOrder ? ' · 顺序不稳定（无 ORDER BY）' : ''}
                     </div>
                   )}
@@ -628,10 +650,10 @@ export function EditorWorkspace() {
                     durationMs={plan?.durationMs}
                   />
                 )
-              ) : result.meta || result.batches.length > 0 ? (
+              ) : meta || batches.length > 0 ? (
                 <ResultGrid
-                  columns={result.meta?.columns ?? []}
-                  batches={result.batches}
+                  columns={meta?.columns ?? []}
+                  batches={batches}
                   unstableOrder={result.unstableOrder}
                   onExport={() => setShowExport(true)}
                 />
@@ -646,8 +668,8 @@ export function EditorWorkspace() {
           <ExportDialog
             open={showExport}
             onClose={() => setShowExport(false)}
-            columns={result.meta?.columns ?? []}
-            batches={result.batches}
+            columns={meta?.columns ?? []}
+            batches={batches}
           />
         </>
       ) : (

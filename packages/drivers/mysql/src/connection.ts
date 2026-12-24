@@ -51,14 +51,18 @@ interface CallbackConnection {
 
 const BATCH_ROWS = 1000;
 
-class BatchQueue {
-  private buffer: RowBatch[] = [];
+type QueueItem =
+  | { type: 'meta'; meta: ResultSetMeta; resultSetIndex: number }
+  | { type: 'chunk'; batch: RowBatch; resultSetIndex: number };
+
+class ItemQueue {
+  private buffer: QueueItem[] = [];
   private ended = false;
   private failure: AppError | null = null;
   private waiters: (() => void)[] = [];
 
-  push(b: RowBatch): void {
-    this.buffer.push(b);
+  push(item: QueueItem): void {
+    this.buffer.push(item);
     this.wake();
   }
   fail(e: AppError): void {
@@ -75,12 +79,17 @@ class BatchQueue {
     this.waiters = [];
     for (const w of ws) w();
   }
-  async *chunks(): AsyncIterable<QueryStreamChunk> {
+  async *events(): AsyncIterable<QueueItem> {
     while (true) {
-      while (this.buffer.length > 0) yield { batch: this.buffer.shift()! };
+      while (this.buffer.length > 0) yield this.buffer.shift()!;
       if (this.failure) throw this.failure;
       if (this.ended) return;
       await new Promise<void>((r) => this.waiters.push(r));
+    }
+  }
+  async *chunks(): AsyncIterable<QueryStreamChunk> {
+    for await (const item of this.events()) {
+      if (item.type === 'chunk') yield { batch: item.batch };
     }
   }
 }
@@ -430,14 +439,25 @@ export class MysqlConnection implements Connection {
 
   async query(req: QueryRequest, signal: AbortSignal): Promise<QueryStream> {
     await this.ensureDatabase(req.database);
-    const queue = new BatchQueue();
+    const queue = new ItemQueue();
     const acc = new ColumnAccumulator();
     let meta: ResultSetMeta | null = null;
 
     const q = this.raw().query(req.sql, req.params ?? []);
+    let resultSetIndex = -1;
+    let seenMeta = false;
     q.on('fields', (fields?: unknown) => {
+      // 多结果集：新的 fields = 上一个结果集结束
+      if (seenMeta) {
+        const prev = acc.flush();
+        if (prev) queue.push({ type: 'chunk', batch: prev, resultSetIndex });
+      }
+      seenMeta = true;
+      resultSetIndex++;
       acc.setColumns((fields ?? []) as MysqlField[]);
-      meta = { columns: acc.meta, pagingStrategy: 'limit-offset' };
+      const m: ResultSetMeta = { columns: acc.meta, pagingStrategy: 'limit-offset' };
+      meta = m;
+      queue.push({ type: 'meta', meta: m, resultSetIndex });
     });
 
     const stream = q.stream({ highWaterMark: 500 });
@@ -451,7 +471,7 @@ export class MysqlConnection implements Connection {
       acc.addRow((row ?? {}) as Record<string, unknown>);
       if (acc.pending >= BATCH_ROWS) {
         const b = acc.flush();
-        if (b) queue.push(b);
+        if (b) queue.push({ type: 'chunk', batch: b, resultSetIndex });
       }
     });
     stream.on('error', (e: unknown) => {
@@ -461,7 +481,7 @@ export class MysqlConnection implements Connection {
     stream.on('end', () => {
       signal.removeEventListener('abort', onAbort);
       const tail = acc.flush();
-      if (tail) queue.push(tail);
+      if (tail) queue.push({ type: 'chunk', batch: tail, resultSetIndex });
       queue.end();
     });
 
@@ -473,6 +493,7 @@ export class MysqlConnection implements Connection {
 
     return {
       meta: meta ?? { columns: [] },
+      events: () => queue.events(),
       chunks: () => queue.chunks(),
       cancel: async () => {
         signal.removeEventListener('abort', onAbort);

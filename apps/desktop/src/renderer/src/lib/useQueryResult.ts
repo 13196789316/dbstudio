@@ -10,11 +10,19 @@ import { rpc, rpcStream, RpcError, errorMessage } from './rpc';
 
 export type QueryStatus = 'idle' | 'running' | 'streaming' | 'done' | 'error' | 'canceled';
 
-export interface QueryResult {
-  status: QueryStatus;
+/** 单个结果集 */
+export interface ResultSet {
   meta: ResultSetMeta | null;
   batches: RowBatch[];
   rowCount: number;
+}
+
+export interface QueryResult {
+  status: QueryStatus;
+  /** 全部结果集（多语句脚本会有多个） */
+  resultSets: ResultSet[];
+  /** 当前展示的结果集下标 */
+  activeSet: number;
   durationMs: number | null;
   error: AppError | null;
   /** 分页模式下当前页码（1-based），流式模式为 null */
@@ -22,11 +30,12 @@ export interface QueryResult {
   unstableOrder: boolean;
 }
 
+const emptySet = (): ResultSet => ({ meta: null, batches: [], rowCount: 0 });
+
 const INITIAL: QueryResult = {
   status: 'idle',
-  meta: null,
-  batches: [],
-  rowCount: 0,
+  resultSets: [],
+  activeSet: 0,
   durationMs: null,
   error: null,
   page: null,
@@ -34,7 +43,6 @@ const INITIAL: QueryResult = {
 };
 
 export interface RunOptions {
-  /** 分页执行：每页行数；不传则整段流式 */
   pageSize?: number;
   page?: number;
 }
@@ -47,20 +55,13 @@ export function useQueryResult() {
     async (connId: string, req: QueryRequest, opts: RunOptions = {}) => {
       cancelRef.current?.();
       const page = opts.pageSize ? (opts.page ?? 1) : null;
-      setResult({
-        ...INITIAL,
-        status: 'running',
-        page,
-      });
+      setResult({ ...INITIAL, status: 'running', page });
 
       try {
         const request: QueryRequest = opts.pageSize
           ? {
               ...req,
-              paging: {
-                limit: opts.pageSize,
-                offset: (page! - 1) * opts.pageSize,
-              },
+              paging: { limit: opts.pageSize, offset: (page! - 1) * opts.pageSize },
             }
           : req;
 
@@ -69,23 +70,32 @@ export function useQueryResult() {
           { connId, req: request },
           (evt: StreamEvent) => {
             if (evt.type === 'meta') {
-              setResult((s) => ({
-                ...s,
-                status: 'streaming',
-                meta: evt.meta,
-                unstableOrder: !!evt.meta.unstableOrder,
-              }));
-            } else if (evt.type === 'chunk') {
+              const idx = evt.resultSetIndex ?? 0;
               setResult((s) => {
-                const batches = [...s.batches, evt.rows];
+                const sets = [...s.resultSets];
+                while (sets.length <= idx) sets.push(emptySet());
+                sets[idx] = { ...emptySet(), meta: evt.meta };
                 return {
                   ...s,
-                  batches,
-                  rowCount: s.rowCount + evt.rows.rowCount,
+                  status: 'streaming',
+                  resultSets: sets,
+                  activeSet: idx,
+                  unstableOrder: !!evt.meta.unstableOrder,
                 };
               });
-            } else if (evt.type === 'progress') {
-              // 已由 chunk 更新，保留事件以便将来做进度条
+            } else if (evt.type === 'chunk') {
+              const idx = evt.resultSetIndex ?? 0;
+              setResult((s) => {
+                const sets = [...s.resultSets];
+                while (sets.length <= idx) sets.push(emptySet());
+                const cur = sets[idx];
+                sets[idx] = {
+                  ...cur,
+                  batches: [...cur.batches, evt.rows],
+                  rowCount: cur.rowCount + evt.rows.rowCount,
+                };
+                return { ...s, resultSets: sets };
+              });
             } else if (evt.type === 'end') {
               setResult((s) => ({
                 ...s,
@@ -94,11 +104,7 @@ export function useQueryResult() {
               }));
               cancelRef.current = null;
             } else if (evt.type === 'error') {
-              setResult((s) => ({
-                ...s,
-                status: 'error',
-                error: evt.error,
-              }));
+              setResult((s) => ({ ...s, status: 'error', error: evt.error }));
               cancelRef.current = null;
             }
           }
@@ -116,11 +122,7 @@ export function useQueryResult() {
           error:
             e instanceof RpcError
               ? e
-              : {
-                  code: 'ERR_INTERNAL',
-                  message: errorMessage(e),
-                  retriable: false,
-                },
+              : { code: 'ERR_INTERNAL', message: errorMessage(e), retriable: false },
         }));
       }
     },
@@ -138,28 +140,31 @@ export function useQueryResult() {
     setResult(INITIAL);
   }, []);
 
-  return { result, run, cancel, reset };
+  /** 切换展示的结果集（多语句脚本） */
+  const setActiveSet = useCallback((idx: number) => {
+    setResult((s) => ({ ...s, activeSet: idx }));
+  }, []);
+
+  /** 当前展示的结果集（向后兼容：网格/导出用它） */
+  const active: ResultSet = result.resultSets[result.activeSet] ?? emptySet();
+
+  return {
+    result,
+    meta: active.meta,
+    batches: active.batches,
+    rowCount: active.rowCount,
+    run,
+    cancel,
+    reset,
+    setActiveSet,
+  };
 }
 
-/** 执行 SQL（流式） */
+/** 执行 SQL（非流式） */
 export async function executeSql(
   connId: string,
   sql: string,
   params?: unknown[]
 ): Promise<void> {
   await rpc('db.execute', { connId, sql, params });
-}
-
-/** 从 result.batches 展平成行数组（网格用） */
-export function flattenRows(batches: RowBatch[]): { columns: string[]; rows: Record<string, unknown>[] } {
-  const columns = batches[0]?.columns ?? [];
-  const rows: Record<string, unknown>[] = [];
-  for (const b of batches) {
-    for (let i = 0; i < b.rowCount; i++) {
-      const row: Record<string, unknown> = {};
-      for (const c of b.columns) row[c] = b.data[c]?.[i] ?? null;
-      rows.push(row);
-    }
-  }
-  return { columns, rows };
 }

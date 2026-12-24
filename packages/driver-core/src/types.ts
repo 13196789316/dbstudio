@@ -53,8 +53,17 @@ export interface QueryStreamChunk {
 
 /** 流式结果：DbHost 消费它生成 StreamEvent */
 export interface QueryStream {
+  /** 首个结果集的 meta（多结果集请用 events()） */
   meta: import('@dbstudio/shared').ResultSetMeta;
-  /** 逐块产出，背压由消费端控制 */
+  /**
+   * 逐事件产出：多结果集时会出现多个 meta（resultSetIndex 递增），
+   * 每个 meta 后跟该结果集的 chunk。
+   */
+  events(): AsyncIterable<
+    | { type: 'meta'; meta: import('@dbstudio/shared').ResultSetMeta; resultSetIndex: number }
+    | { type: 'chunk'; batch: QueryStreamChunk['batch']; resultSetIndex: number }
+  >;
+  /** 仅 chunk（向后兼容：导出/传输只关心数据） */
   chunks(): AsyncIterable<QueryStreamChunk>;
   cancel(): Promise<void>;
 }

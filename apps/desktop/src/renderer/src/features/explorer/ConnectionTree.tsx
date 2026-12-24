@@ -19,6 +19,7 @@ import {
   Copy,
   Share2,
   ArrowRightLeft,
+  X,
   FileCode2,
   Upload,
   Download,
@@ -70,9 +71,18 @@ export function ConnectionTree() {
   const [editingConn, setEditingConn] = useState<ConnConfig | null>(null);
   const [nodeFilter, setNodeFilter] = useState('');
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [showExport, setShowExport] = useState(false);
+  const [exportMode, setExportMode] = useState<'none' | 'ciphertext' | 'plaintext'>('ciphertext');
 
-  /** 导出连接配置（不含密码） */
-  const doExport = async () => {
+  /** 提示 5 秒自动消失 */
+  const flash = (n: { kind: 'ok' | 'err'; text: string }) => {
+    setNotice(n);
+    setTimeout(() => setNotice(null), 5000);
+  };
+
+  /** 导出连接配置 */
+  const doExport = async (passwordMode: 'none' | 'ciphertext' | 'plaintext') => {
+    setShowExport(false);
     try {
       const res = await rpc('app.pickSavePath', {
         title: '导出连接配置',
@@ -80,14 +90,20 @@ export function ConnectionTree() {
         filters: [{ name: 'JSON', extensions: ['json'] }],
       });
       if (!res.path) return;
-      const out = await rpc('conn.export', { path: res.path });
-      setNotice({ kind: 'ok', text: `已导出 ${out.count} 个连接（不含密码）→ ${res.path}` });
+      const out = await rpc('conn.export', { path: res.path, passwordMode });
+      const label =
+        passwordMode === 'plaintext'
+          ? '含明文密码（跨机器可用，注意保密）'
+          : passwordMode === 'ciphertext'
+            ? '含密码（仅本机可恢复）'
+            : '不含密码';
+      flash({ kind: 'ok', text: `已导出 ${out.count} 个连接（${label}）→ ${res.path}` });
     } catch (e) {
-      setNotice({ kind: 'err', text: errorMessage(e) });
+      flash({ kind: 'err', text: errorMessage(e) });
     }
   };
 
-  /** 导入连接配置（同 ID 自动换新 ID，密码需重新填写） */
+  /** 导入连接配置（同 ID 自动换新 ID；明文密码本机重新加密） */
   const doImport = async () => {
     try {
       const res = await rpc('app.pickOpenPath', {
@@ -96,13 +112,14 @@ export function ConnectionTree() {
       });
       if (!res.path) return;
       const out = await rpc('conn.import', { path: res.path });
-      setNotice({
-        kind: 'ok',
-        text: `已导入 ${out.added} 个连接${out.skipped > 0 ? `，跳过 ${out.skipped} 个无效项` : ''}；密码需重新填写`,
-      });
+      const parts = [`已导入 ${out.added} 个连接`];
+      if (out.skipped > 0) parts.push(`跳过 ${out.skipped} 个无效项`);
+      if (out.passwordsRestored > 0) parts.push(`恢复 ${out.passwordsRestored} 个密码`);
+      else if (out.added > 0) parts.push('密码需重新填写');
+      flash({ kind: 'ok', text: parts.join('，') });
       await reload();
     } catch (e) {
-      setNotice({ kind: 'err', text: errorMessage(e) });
+      flash({ kind: 'err', text: errorMessage(e) });
     }
   };
   const schemaVersion = useSchemaVersion((s) => s.version);
@@ -575,7 +592,7 @@ export function ConnectionTree() {
             size="icon"
             title="导出连接配置（不含密码）"
             disabled={connections.length === 0}
-            onClick={() => void doExport()}
+            onClick={() => setShowExport(true)}
           >
             <Download size={14} />
           </Button>
@@ -657,6 +674,84 @@ export function ConnectionTree() {
           void reload();
         }}
       />
+
+      {/* 导出选项 */}
+      {showExport && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setShowExport(false)}>
+          <div
+            className="w-[420px] rounded-lg border border-border bg-surface shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-border px-4 py-3">
+              <h2 className="text-sm font-semibold text-fg">导出连接配置</h2>
+              <button className="rounded p-1 text-fg-subtle hover:bg-surface-2" onClick={() => setShowExport(false)}>
+                <X size={14} />
+              </button>
+            </div>
+            <div className="space-y-3 px-4 py-4">
+              <p className="text-xs text-fg-muted">
+                导出 {connections.length} 个连接的配置为 JSON 文件。
+              </p>
+              <div className="space-y-2">
+                {(
+                  [
+                    ['none', '不含密码', '导入后需重新填写'],
+                    ['ciphertext', '加密导出（推荐）', '本机加密密文，同机导入自动恢复；跨机器无效'],
+                    ['plaintext', '明文密码', '跨机器直接可用；文件泄露即所有密码泄露'],
+                  ] as const
+                ).map(([mode, title, desc]) => (
+                  <label
+                    key={mode}
+                    className={cn(
+                      'flex cursor-pointer items-start gap-2 rounded border p-2.5',
+                      exportMode === mode
+                        ? mode === 'plaintext'
+                          ? 'border-danger/50 bg-danger/5'
+                          : 'border-accent/50 bg-accent/5'
+                        : 'border-border'
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      name="export-mode"
+                      className="mt-0.5 accent-accent"
+                      checked={exportMode === mode}
+                      onChange={() => setExportMode(mode)}
+                    />
+                    <span className="text-xs text-fg-muted">
+                      <span className={cn('text-fg', mode === 'plaintext' && 'text-danger')}>
+                        {title}
+                      </span>
+                      <span className="mt-0.5 block text-2xs text-fg-subtle">{desc}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+              {exportMode === 'plaintext' && (
+                <div className="flex items-start gap-1.5 rounded border border-danger/40 bg-danger/5 px-2.5 py-2 text-2xs text-danger">
+                  <AlertTriangle size={11} className="mt-0.5 shrink-0" />
+                  <span>
+                    明文密码会直接写入 JSON。请确认文件不会被分享或上传到不可信的地方，
+                    传输后建议删除本地副本。
+                  </span>
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
+              <Button variant="outline" size="sm" onClick={() => setShowExport(false)}>
+                取消
+              </Button>
+              <Button
+                size="sm"
+                variant={exportMode === 'plaintext' ? 'danger' : 'default'}
+                onClick={() => void doExport(exportMode)}
+              >
+                <Download size={12} /> 导出
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
       <NewConnectionDialog
         open={!!editingConn}
         editing={editingConn ?? undefined}
