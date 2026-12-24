@@ -9,7 +9,7 @@ import {
   Info,
   FileDown,
   Table2,
-  Star,
+  History,
   Wand2,
   Scissors,
   Copy,
@@ -30,6 +30,7 @@ import { PlanView } from '@/features/plan/PlanView';
 import type { PlanNode } from '@dbstudio/shared';
 import { ExportDialog } from '@/features/export/ExportDialog';
 import { TableDataTab } from '@/features/table-data/TableDataTab';
+import { HistoryDialog } from '@/features/history/HistoryDialog';
 import { TableDesigner } from '@/features/table-designer/TableDesigner';
 import { ErDiagram } from '@/features/er/ErDiagram';
 
@@ -49,6 +50,7 @@ export function EditorWorkspace() {
   const [messages, setMessages] = useState<{ kind: 'info' | 'ok' | 'err'; text: string }[]>([]);
   const [page, setPage] = useState(1);
   const [showExport, setShowExport] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
 
   // 当前连接（供方言与补全用）
   const [connections, setConnections] = useState<ConnConfig[]>([]);
@@ -102,9 +104,23 @@ export function EditorWorkspace() {
           schema: db,
           kind: 'table',
         });
+        // 批量取列（最多 200 张表），让 table. 后面能补全字段
+        const names = objs.slice(0, 200).map((o) => o.name);
         const tables: Record<string, string[]> = {};
-        for (const o of objs.slice(0, 500)) {
-          tables[o.name] = [];
+        for (const n of names) tables[n] = [];
+        if (names.length > 0) {
+          try {
+            const cols = await rpc('meta.tableColumns', {
+              connId: active.connId!,
+              database: db,
+              tables: names,
+            });
+            for (const entry of cols) {
+              tables[entry.table] = entry.columns.map((c) => c.name);
+            }
+          } catch {
+            /* 取列失败只影响字段补全，表名补全仍可用 */
+          }
         }
         if (alive) setCatalog({ tables, defaultSchema: db });
       } catch {
@@ -395,21 +411,10 @@ export function EditorWorkspace() {
             <Button
               variant="ghost"
               size="sm"
-              title="收藏当前 SQL（⌘S）"
-              onClick={() => {
-                const name = window.prompt('收藏名称', active.title);
-                if (!name) return;
-                void window.dbapi.favoritesSave({
-                  id: `fav-${Date.now().toString(36)}`,
-                  name,
-                  connectionId: active.connId,
-                  sql: active.sql,
-                });
-                setMessages([{ kind: 'ok', text: `已收藏「${name}」，可在命令面板（⌘K）里搜索` }]);
-                setResultTab('message');
-              }}
+              title="查询历史（当前连接）"
+              onClick={() => setShowHistory(true)}
             >
-              <Star size={13} /> 收藏
+              <History size={13} /> 历史
             </Button>
 
             <kbd className="rounded border border-border bg-surface-2 px-1.5 py-0.5 text-2xs text-fg-subtle">
@@ -486,20 +491,9 @@ export function EditorWorkspace() {
                   <Copy size={12} /> 复制选区
                 </ContextMenuItem>
                 <ContextMenuSeparator />
-                <ContextMenuItem
-                  onSelect={() => {
-                    const name = window.prompt('收藏名称', active.title);
-                    if (!name) return;
-                    void window.dbapi.favoritesSave({
-                      id: `fav-${Date.now().toString(36)}`,
-                      name,
-                      connectionId: active.connId,
-                      sql: active.sql,
-                    });
-                  }}
-                >
-                  <Star size={12} /> 收藏当前 SQL
-                  <ContextMenuShortcut>⌘S</ContextMenuShortcut>
+                <ContextMenuItem onSelect={() => setShowHistory(true)}>
+                  <History size={12} /> 查看历史
+                  <ContextMenuShortcut>当前连接</ContextMenuShortcut>
                 </ContextMenuItem>
               </ContextMenuContent>
             </ContextMenu>
@@ -665,6 +659,12 @@ export function EditorWorkspace() {
             </div>
           </div>
 
+          <HistoryDialog
+            open={showHistory}
+            onClose={() => setShowHistory(false)}
+            connId={active.connId}
+            onOpenSql={(sql) => updateSql(active.id, sql)}
+          />
           <ExportDialog
             open={showExport}
             onClose={() => setShowExport(false)}

@@ -167,11 +167,42 @@ export class LocalStore {
     const id =
       this.data.queryHistory.reduce((max, r) => Math.max(max, r.id), 0) + 1;
     this.data.queryHistory.push({ id, ...row });
-    // 默认保留最近 10000 条
-    if (this.data.queryHistory.length > 10_000) {
-      this.data.queryHistory = this.data.queryHistory.slice(-10_000);
-    }
+    this.pruneHistory();
     this.persist();
+  }
+
+  /**
+   * 按设置清理历史：保留天数 + 每连接最大条数
+   * （设置存在 uiState.settings 里，这里读取）
+   */
+  private pruneHistory(): void {
+    const ui = this.data.uiState as {
+      settings?: { historyDays?: number; historyMaxPerConn?: number };
+    };
+    const days = ui.settings?.historyDays ?? 90;
+    const maxPerConn = ui.settings?.historyMaxPerConn ?? 1000;
+    const cutoff = Date.now() - days * 86_400_000;
+
+    // 1) 过期清理
+    let list = this.data.queryHistory.filter((r) => r.executedAt >= cutoff);
+    // 2) 每连接条数上限（按时间倒序保留最新）
+    if (list.length > 0) {
+      const byConn = new Map<string, typeof list>();
+      for (const r of list) {
+        const key = r.connectionId ?? '';
+        const arr = byConn.get(key) ?? [];
+        arr.push(r);
+        byConn.set(key, arr);
+      }
+      const kept: typeof list = [];
+      for (const arr of byConn.values()) {
+        arr.sort((a, b) => b.executedAt - a.executedAt);
+        kept.push(...arr.slice(0, maxPerConn));
+      }
+      kept.sort((a, b) => a.id - b.id);
+      list = kept;
+    }
+    this.data.queryHistory = list;
   }
 
   listHistory(limit = 100): QueryHistoryRow[] {

@@ -117,6 +117,16 @@ export interface RpcContract {
     result: TableDetail;
   };
 
+  /* 批量取列（补全目录用） */
+  'meta.tableColumns': {
+    params: {
+      connId: string;
+      database: string;
+      tables: string[];
+    };
+    result: { table: string; columns: { name: string; type: string }[] }[];
+  };
+
   /* ER 图 */
   'meta.erGraph': {
     params: {
@@ -288,6 +298,11 @@ export const RpcParamSchemas: { [M in RpcMethod]?: z.ZodTypeAny } = {
     schema: z.string().min(1),
     table: z.string().min(1),
   }),
+  'meta.tableColumns': z.object({
+    connId: z.string().min(1),
+    database: z.string().min(1),
+    tables: z.array(z.string()).min(1).max(500),
+  }),
   'meta.erGraph': z.object({
     connId: z.string().min(1),
     database: z.string().min(1),
@@ -419,6 +434,7 @@ const DBHOST_METHODS: ReadonlySet<string> = new Set([
   'meta.databases',
   'meta.objects',
   'meta.tableDetail',
+  'meta.tableColumns',
   'meta.erGraph',
   'db.query',
   'db.execute',

@@ -46,9 +46,10 @@ export interface SqlEditorProps {
 }
 
 const baseTheme = EditorView.theme({
-  '&': { height: '100%', fontSize: '12.5px' },
+  '&': { height: '100%' },
   '.cm-scroller': {
     fontFamily: 'var(--font-mono, ui-monospace, Menlo, monospace)',
+    fontSize: 'var(--sql-font-size, 12.5px)',
     lineHeight: '1.6',
   },
   '.cm-content': {

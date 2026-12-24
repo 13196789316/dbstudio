@@ -1,9 +1,15 @@
-import { Moon, Sun, Command } from 'lucide-react';
+import { Moon, Sun, Command, Settings } from 'lucide-react';
 import { Button } from '@dbstudio/ui-kit';
 import { useTheme } from '@/stores/theme';
 import logo from '../../assets/logo.png';
 
-export function TitleBar({ onOpenPalette }: { onOpenPalette: () => void }) {
+export function TitleBar({
+  onOpenPalette,
+  onOpenSettings,
+}: {
+  onOpenPalette: () => void;
+  onOpenSettings: () => void;
+}) {
   const { mode, resolved, setMode } = useTheme();
 
   return (
@@ -34,6 +40,11 @@ export function TitleBar({ onOpenPalette }: { onOpenPalette: () => void }) {
           ⌘K
         </kbd>
       </button>
+
+      {/* 设置 */}
+      <Button variant="ghost" size="icon" title="设置" onClick={onOpenSettings}>
+        <Settings size={15} />
+      </Button>
 
       {/* 主题切换 */}
       <Button

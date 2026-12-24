@@ -80,6 +80,79 @@ app.whenReady().then(() => {
   const ipc = setupIpc({ store, dbhost, getWindow: () => mainWindow });
 
   createWindow();
+// 中文应用菜单（macOS 顶部栏）
+  if (process.platform === 'darwin') {
+    const menu = Menu.buildFromTemplate([
+      {
+        label: 'dbstudio',
+        submenu: [
+          { label: '关于 dbstudio', role: 'about' },
+          { type: 'separator' },
+          {
+            label: '偏好设置…',
+            accelerator: 'Cmd+,',
+            click: () => mainWindow?.webContents.send('open-settings'),
+          },
+          { type: 'separator' },
+          { label: '服务', role: 'services' },
+          { type: 'separator' },
+          { label: '隐藏 dbstudio', role: 'hide' },
+          { label: '隐藏其他', role: 'hideOthers' },
+          { label: '显示全部', role: 'unhide' },
+          { type: 'separator' },
+          { label: '退出 dbstudio', role: 'quit' },
+        ],
+      },
+      {
+        label: '文件',
+        submenu: [
+          {
+            label: '新建查询',
+            accelerator: 'Cmd+N',
+            click: () => mainWindow?.webContents.send('new-query'),
+          },
+          { type: 'separator' },
+          { label: '关闭窗口', accelerator: 'Cmd+W', role: 'close' },
+        ],
+      },
+      {
+        label: '编辑',
+        submenu: [
+          { label: '撤销', role: 'undo' },
+          { label: '重做', role: 'redo' },
+          { type: 'separator' },
+          { label: '剪切', role: 'cut' },
+          { label: '复制', role: 'copy' },
+          { label: '粘贴', role: 'paste' },
+          { label: '全选', role: 'selectAll' },
+        ],
+      },
+      {
+        label: '视图',
+        submenu: [
+          { label: '重新加载', accelerator: 'Cmd+R', role: 'reload' },
+          { label: '开发者工具', accelerator: 'Cmd+Option+I', role: 'toggleDevTools' },
+          { type: 'separator' },
+          { label: '实际大小', role: 'resetZoom' },
+          { label: '放大', accelerator: 'Cmd+=', role: 'zoomIn' },
+          { label: '缩小', accelerator: 'Cmd+-', role: 'zoomOut' },
+          { type: 'separator' },
+          { label: '进入全屏', role: 'togglefullscreen' },
+        ],
+      },
+      {
+        label: '窗口',
+        submenu: [
+          { label: '最小化', role: 'minimize' },
+          { label: '缩放', role: 'zoom' },
+          { type: 'separator' },
+          { label: '前置所有窗口', role: 'front' },
+        ],
+      },
+      { label: '帮助', submenu: [] },
+    ]);
+    Menu.setApplicationMenu(menu);
+  }
 
   // 启动自检：验证 main ↔ DbHost RPC 往返
   setTimeout(async () => {

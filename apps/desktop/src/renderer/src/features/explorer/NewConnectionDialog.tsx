@@ -98,6 +98,14 @@ export function NewConnectionDialog({ open, onClose, onSaved, editing }: Props) 
       <div
         className="w-[420px] rounded-lg border border-border bg-surface shadow-2xl"
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          // 输入框内回车直接保存（复选框/下拉除外）
+          const tag = (e.target as HTMLElement).tagName;
+          if (e.key === 'Enter' && tag === 'INPUT' && (e.target as HTMLInputElement).type !== 'checkbox') {
+            e.preventDefault();
+            void save();
+          }
+        }}
       >
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <h2 className="text-sm font-semibold text-fg">

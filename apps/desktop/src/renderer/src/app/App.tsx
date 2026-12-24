@@ -10,11 +10,16 @@ import { TransferDialog } from '@/features/transfer/TransferDialog';
 import { DdlDrawer } from '@/features/ddl/DdlDrawer';
 import { useWorkspace } from '@/stores/workspace';
 import { useTransfer } from '@/stores/transfer';
+import { useSettings, applyUiScale, applySqlFontSize } from '@/stores/settings';
+import { SettingsDialog } from '@/features/settings/SettingsDialog';
 
 export function App() {
   const initTheme = useTheme((s) => s.init);
   const { sidebarWidth, setSidebarWidth, openTab } = useWorkspace();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settings = useSettings((s) => s.settings);
+  const loadSettings = useSettings((s) => s.load);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [sidebarVisible, setSidebarVisible] = useState(true);
   const transferOpen = useTransfer((s) => s.open);
@@ -24,7 +29,14 @@ export function App() {
 
   useEffect(() => {
     void initTheme();
-  }, [initTheme]);
+    void loadSettings();
+  }, [initTheme, loadSettings]);
+
+  // 设置实时生效
+  useEffect(() => {
+    applyUiScale(settings.uiScale);
+    applySqlFontSize(settings.sqlFontSize);
+  }, [settings.uiScale, settings.sqlFontSize]);
 
   // 全局快捷键
   const onGlobalKey = useCallback(
@@ -65,7 +77,7 @@ export function App() {
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-bg">
-      <TitleBar onOpenPalette={() => setPaletteOpen(true)} />
+      <TitleBar onOpenPalette={() => setPaletteOpen(true)} onOpenSettings={() => setSettingsOpen(true)} />
       <div className="flex min-h-0 flex-1">
         {/* 侧栏：连接树 */}
         {sidebarVisible && (
@@ -105,6 +117,7 @@ export function App() {
         onShowShortcuts={() => setShortcutsOpen(true)}
       />
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <TransferDialog
         open={transferOpen}
         onClose={transferClose}

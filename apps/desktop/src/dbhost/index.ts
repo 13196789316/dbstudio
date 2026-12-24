@@ -176,6 +176,21 @@ async function dispatch(
       return await c.describeTable(String(p['schema']), String(p['table']));
     }
 
+    case 'meta.tableColumns': {
+      const c = await requireSession(connConfig);
+      const rows = await c.listColumns(
+        String(p['database']),
+        p['tables'] as string[]
+      );
+      return rows.map((r) => ({
+        table: r.table,
+        columns: r.columns.map((col) => ({
+          name: col.name,
+          type: col.rawType ?? col.dataType,
+        })),
+      }));
+    }
+
     case 'meta.erGraph': {
       const c = await requireSession(connConfig);
       const database = String(p['database']);

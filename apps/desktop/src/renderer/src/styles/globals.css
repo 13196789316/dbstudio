@@ -47,6 +47,11 @@ body,
   overflow: hidden;
 }
 
+/* 设置：UI 字号整体缩放（日间/夜间之外的第三维） */
+#root {
+  zoom: var(--ui-zoom, 1);
+}
+
 body {
   @apply bg-bg text-fg font-sans antialiased;
   font-size: 13px;
