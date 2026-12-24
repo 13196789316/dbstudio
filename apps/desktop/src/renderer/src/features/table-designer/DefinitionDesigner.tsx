@@ -40,6 +40,16 @@ export function DefinitionDesigner({ connId, table, objectKind, dialect }: Props
     setPlan(null);
     try {
       const res = await rpc('table.getDdl', { connId, table });
+      // 视图/函数/过程拿不到服务端定义时，驱动会按列结构生成伪 CREATE TABLE——
+      // 那不是可编辑的定义（保存会被转成非法 ALTER），直接拒绝而不是展示错误内容
+      if (res.source === 'generated') {
+        setSql('');
+        setOriginal('');
+        setError(
+          `无法获取${KIND_LABEL[objectKind]}的服务端定义（可能已加密或无 VIEW DEFINITION 权限），不提供生成的伪定义以免误执行`
+        );
+        return;
+      }
       setSql(res.ddl);
       setOriginal(res.ddl);
     } catch (e) {
@@ -47,7 +57,7 @@ export function DefinitionDesigner({ connId, table, objectKind, dialect }: Props
     } finally {
       setLoading(false);
     }
-  }, [connId, table]);
+  }, [connId, table, objectKind]);
 
   useEffect(() => {
     void load();
