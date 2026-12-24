@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, useCallback } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Copy, ChevronDown, AlertTriangle, Trash2, FileDown } from 'lucide-react';
+import { Copy, ChevronDown, AlertTriangle, Trash2, FileDown, ArrowUp, ArrowDown } from 'lucide-react';
 import {
   cn,
   ContextMenu,
@@ -23,6 +23,10 @@ interface Props {
   unstableOrder?: boolean;
   /** 内联编辑（表数据浏览） */
   editable?: boolean;
+  /** 当前已应用的排序（列头指示 ▲/▼） */
+  sorts?: { field: string; dir: 'asc' | 'desc' }[];
+  /** 列头点击：降序 → 升序 → 取消（整组覆盖） */
+  onHeaderSort?: (field: string) => void;
   getCellState?: (rowIdx: number, col: string) => CellState;
   getRowState?: (rowIdx: number) => RowState;
   onCommitCell?: (rowIdx: number, col: string, value: string) => void;
@@ -44,6 +48,8 @@ export function ResultGrid({
   batches,
   unstableOrder,
   editable,
+  sorts,
+  onHeaderSort,
   getCellState,
   getRowState,
   onCommitCell,
@@ -183,26 +189,51 @@ export function ResultGrid({
             >
               #
             </div>
-            {columns.map((c) => (
-              <div
-                key={c.name}
-                className="group relative flex shrink-0 items-center gap-1 border-r border-border px-2 text-xs font-medium text-fg-muted"
-                style={{ width: colWidths[c.name] ?? 140 }}
-                title={`${c.name} · ${c.rawType ?? c.type}${c.precisionRisk ? ' · 精度可能丢失' : ''}`}
-              >
-                <span className="truncate">{c.name}</span>
-                {c.primaryKey && <span className="text-2xs text-warning">PK</span>}
-                {c.precisionRisk && (
-                  <AlertTriangle size={10} className="shrink-0 text-warning" />
-                )}
-                <ChevronDown size={10} className="ml-auto shrink-0 opacity-0 group-hover:opacity-60" />
-                {/* 列宽拖拽 */}
+            {columns.map((c) => {
+              const sortDir = sorts?.find((s) => s.field === c.name)?.dir;
+              return (
                 <div
-                  className="absolute right-0 top-0 h-full w-1 cursor-col-resize hover:bg-accent/50"
-                  onMouseDown={(e) => onResizeStart(c.name, e)}
-                />
-              </div>
-            ))}
+                  key={c.name}
+                  className={cn(
+                    'group relative flex shrink-0 items-center gap-1 border-r border-border px-2 text-xs font-medium text-fg-muted',
+                    onHeaderSort && 'cursor-pointer hover:bg-surface-3/60'
+                  )}
+                  style={{ width: colWidths[c.name] ?? 140 }}
+                  title={`${c.name} · ${c.rawType ?? c.type}${c.precisionRisk ? ' · 精度可能丢失' : ''}${
+                    onHeaderSort ? ' · 点击排序：降序 → 升序 → 取消' : ''
+                  }`}
+                  onClick={(e) => {
+                    // 拖拽列宽的把手不触发排序
+                    if ((e.target as HTMLElement).closest('[data-col-resize]')) return;
+                    onHeaderSort?.(c.name);
+                  }}
+                >
+                  <span className="truncate">{c.name}</span>
+                  {c.primaryKey && <span className="text-2xs text-warning">PK</span>}
+                  {c.precisionRisk && (
+                    <AlertTriangle size={10} className="shrink-0 text-warning" />
+                  )}
+                  {sortDir ? (
+                    sortDir === 'desc' ? (
+                      <ArrowDown size={11} className="ml-auto shrink-0 text-accent" />
+                    ) : (
+                      <ArrowUp size={11} className="ml-auto shrink-0 text-accent" />
+                    )
+                  ) : (
+                    <ChevronDown
+                      size={10}
+                      className="ml-auto shrink-0 opacity-0 group-hover:opacity-60"
+                    />
+                  )}
+                  {/* 列宽拖拽 */}
+                  <div
+                    data-col-resize=""
+                    className="absolute right-0 top-0 h-full w-1 cursor-col-resize hover:bg-accent/50"
+                    onMouseDown={(e) => onResizeStart(c.name, e)}
+                  />
+                </div>
+              );
+            })}
           </div>
 
           {/* 虚拟行 */}

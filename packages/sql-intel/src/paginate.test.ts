@@ -67,3 +67,19 @@ test('MySQL 分支用 LIMIT/OFFSET', () => {
   assert.match(plan.sql, /LIMIT \? OFFSET \?/);
   assert.deepEqual(plan.params, [10, 20]);
 });
+
+test('MySQL ORDER BY 提到外层（派生表内不保留排序）', () => {
+  const plan = planMysqlPaging('SELECT * FROM t ORDER BY id DESC', { limit: 10, offset: 0 });
+  // 内层不带 ORDER BY
+  const inner = plan.sql.slice(plan.sql.indexOf('(') + 1, plan.sql.indexOf(') AS _t'));
+  assert.ok(!/ORDER BY/i.test(inner), `inner should not contain ORDER BY: ${inner}`);
+  // 外层保留
+  assert.match(plan.sql, /\) AS _t\nORDER BY id DESC LIMIT \? OFFSET \?/);
+  assert.equal(plan.unstableOrder, false);
+});
+
+test('MySQL 无 ORDER BY 时标记不稳定', () => {
+  const plan = planMysqlPaging('SELECT * FROM t', { limit: 10, offset: 0 });
+  assert.equal(plan.unstableOrder, true);
+  assert.ok(plan.note);
+});

@@ -157,7 +157,7 @@ test('空 pk 不生成 UPDATE/DELETE', () => {
 });
 
 // —— M3：无 WHERE 的 UPDATE/DELETE 检测 ——
-import { isUnconditionalWrite } from '../../../apps/desktop/src/renderer/src/lib/dragdrop.ts';
+import { isUnconditionalWrite } from './where.ts';
 
 test('无 WHERE 的 UPDATE 被识别', () => {
   assert.equal(isUnconditionalWrite('UPDATE users SET status = 0'), true);

@@ -12,6 +12,7 @@ import {
   Loader2,
   Undo2,
   Filter as FilterIcon,
+  ArrowUpDown,
   RotateCcw,
 } from 'lucide-react';
 import { Button, cn } from '@dbstudio/ui-kit';
@@ -21,6 +22,7 @@ import { ResultGrid, type CellState, type RowState } from '@/features/grid/Resul
 import { useWorkspace, type TableRef } from '@/stores/workspace';
 import { ChangePreviewDialog } from './ChangePreviewDialog';
 import { FilterBar } from './FilterBar';
+import { SortBar, type SortCondition } from './SortBar';
 import type { FilterCondition } from '@dbstudio/sql-intel';
 
 interface Props {
@@ -53,6 +55,9 @@ export function TableDataTab({ connId, table, dialect }: Props) {
   const [filterConds, setFilterConds] = useState<FilterCondition[]>([]);
   const [filterExtra, setFilterExtra] = useState('');
   const [appliedFilter, setAppliedFilter] = useState('');
+  const [showSortBar, setShowSortBar] = useState(false);
+  const [sortDraft, setSortDraft] = useState<SortCondition[]>([]);
+  const [appliedSorts, setAppliedSorts] = useState<SortCondition[]>([]);
 
   /** 条件行数（按钮角标） */
   const activeCondCount = filterConds.filter((c) => c.field && c.enabled !== false).length;
@@ -70,7 +75,7 @@ export function TableDataTab({ connId, table, dialect }: Props) {
   const editable = pkCols.length > 0;
 
   const load = useCallback(
-    async (p: number, where: string = appliedFilter) => {
+    async (p: number, where: string = appliedFilter, sorts: SortCondition[] = appliedSorts) => {
       setLoading(true);
       setError(null);
       try {
@@ -80,6 +85,7 @@ export function TableDataTab({ connId, table, dialect }: Props) {
           page: p,
           pageSize: PAGE_SIZE,
           filter: where.trim() || undefined,
+          sorts: sorts.length > 0 ? sorts : undefined,
         });
         setColumns(res.columns);
         setMeta(res.meta);
@@ -99,12 +105,30 @@ export function TableDataTab({ connId, table, dialect }: Props) {
         setLoading(false);
       }
     },
-    [connId, table, appliedFilter]
+    [connId, table, appliedFilter, appliedSorts]
   );
 
   useEffect(() => {
     void load(1);
   }, [load]);
+
+  /**
+   * 列头快捷排序：降序 → 升序 → 取消。
+   * 无论顶部排序条里有几条条件，一律整组覆盖。
+   * 只改状态，由 load 依赖变化触发刷新（与筛选同一机制）。
+   */
+  const onHeaderSort = useCallback((field: string) => {
+    const cur =
+      appliedSorts.length === 1 && appliedSorts[0].field === field ? appliedSorts[0].dir : null;
+    const next: SortCondition[] =
+      cur === null
+        ? [{ field, dir: 'desc' }]
+        : cur === 'desc'
+          ? [{ field, dir: 'asc' }]
+          : [];
+    setSortDraft(next);
+    setAppliedSorts(next);
+  }, [appliedSorts]);
 
   /* ---------------- 变更追踪 ---------------- */
 
@@ -314,6 +338,17 @@ export function TableDataTab({ connId, table, dialect }: Props) {
             <RotateCcw size={11} /> 清除
           </Button>
         )}
+
+        {/* 排序条件条：开关 */}
+        <Button
+          variant={showSortBar ? 'secondary' : 'ghost'}
+          size="sm"
+          title="显示/隐藏排序条件条"
+          onClick={() => setShowSortBar((v) => !v)}
+        >
+          <ArrowUpDown size={12} /> 排序
+          {appliedSorts.length > 0 ? ` (${appliedSorts.length})` : ''}
+        </Button>
         {editable ? (
           <>
             <Button variant="ghost" size="sm" onClick={addRow}>
@@ -424,6 +459,24 @@ export function TableDataTab({ connId, table, dialect }: Props) {
         />
       )}
 
+      {/* 内联排序条件条（列头快捷排序会覆盖这里） */}
+      {showSortBar && (
+        <SortBar
+          columns={columns.map((c) => ({ name: c.name }))}
+          sorts={sortDraft}
+          onChange={setSortDraft}
+          onApply={() => {
+            setAppliedSorts(sortDraft);
+            void load(1, appliedFilter, sortDraft);
+          }}
+          onClear={() => {
+            setSortDraft([]);
+            setAppliedSorts([]);
+            void load(1, appliedFilter, []);
+          }}
+        />
+      )}
+
       {/* 提示 */}
       {notice?.kind === 'err' && (
         <div className="border-b border-danger/30 bg-danger/5 px-3 py-1.5 text-2xs text-danger">
@@ -448,6 +501,8 @@ export function TableDataTab({ connId, table, dialect }: Props) {
             batches={[allRows]}
             unstableOrder={meta?.unstableOrder}
             editable={editable}
+            sorts={appliedSorts}
+            onHeaderSort={onHeaderSort}
             getCellState={getCellState}
             getRowState={getRowState}
             onCommitCell={commitCell}

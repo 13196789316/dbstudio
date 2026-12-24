@@ -210,6 +210,8 @@ export interface RpcContract {
       pageSize: number;
       /** WHERE 条件片段（用户输入的筛选表达式） */
       filter?: string;
+      /** 排序条件（列头快捷排序 / 排序条），空则按主键升序 */
+      sorts?: { field: string; dir: 'asc' | 'desc' }[];
     };
     result: {
       meta: ResultSetMeta;
@@ -377,6 +379,10 @@ export const RpcParamSchemas: { [M in RpcMethod]?: z.ZodTypeAny } = {
     page: z.number().int().positive(),
     pageSize: z.number().int().positive().max(5000),
     filter: z.string().max(2000).optional(),
+    sorts: z
+      .array(z.object({ field: z.string().min(1).max(128), dir: z.enum(['asc', 'desc']) }))
+      .max(16)
+      .optional(),
   }),
   'table.applyChanges': z.object({
     connId: z.string().min(1),

@@ -108,7 +108,7 @@ export function App() {
   }, [onGlobalKey]);
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-bg">
+    <div className="flex h-full flex-col overflow-hidden bg-bg">
       <TitleBar onOpenPalette={() => setPaletteOpen(true)} onOpenSettings={() => setSettingsOpen(true)} />
       <div className="flex min-h-0 flex-1">
         {/* 侧栏：连接树 */}

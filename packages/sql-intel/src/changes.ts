@@ -43,20 +43,34 @@ function selectExpr(d: Dialect, c: ColumnInfo): string {
     : `CAST(${name} AS char(100)) AS ${name}`;
 }
 
+/** 排序条件（表浏览 / 结果网格列头快捷排序共用） */
+export interface SortSpec {
+  field: string;
+  dir: 'asc' | 'desc';
+}
+
 /**
  * 表浏览 SELECT：列清单 + 精度规避 + 可选筛选 + 可选排序。
  * 分页由 planMssqlPaging / planMysqlPaging 包裹（DbHost 层做）。
+ * sorts 缺省/为空 → 按主键（或首列）升序，保证翻页顺序稳定。
  */
 export function buildTableSelect(
   d: Dialect,
   t: TableRef,
   columns: ColumnInfo[],
-  orderBy?: string,
+  sorts?: SortSpec[],
   where?: string
 ): string {
   const cols = columns.map((c) => selectExpr(d, c)).join(', ');
-  const order = orderBy ?? (columns.find((c) => c.isPrimaryKey)?.name ?? columns[0]?.name);
-  const orderExpr = order ? `${q(d, order)} ASC` : '(SELECT NULL)';
+  let orderExpr: string;
+  if (sorts && sorts.length > 0) {
+    orderExpr = sorts
+      .map((s) => `${q(d, s.field)} ${s.dir === 'desc' ? 'DESC' : 'ASC'}`)
+      .join(', ');
+  } else {
+    const order = columns.find((c) => c.isPrimaryKey)?.name ?? columns[0]?.name;
+    orderExpr = order ? `${q(d, order)} ASC` : '(SELECT NULL)';
+  }
   const whereClause = where && where.trim() ? ` WHERE ${where.trim().replace(/^WHERE\s+/i, '')}` : '';
   return `SELECT ${cols} FROM ${qualify(d, t)}${whereClause} ORDER BY ${orderExpr}`;
 }

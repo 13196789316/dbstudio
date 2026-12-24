@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildWhere, buildCondition, valueLiteral, type FilterCondition } from './where.ts';
+import { buildWhere, valueLiteral, type FilterCondition } from './where.ts';
 
 const c = (o: Partial<FilterCondition>): FilterCondition => ({
   field: 'id',

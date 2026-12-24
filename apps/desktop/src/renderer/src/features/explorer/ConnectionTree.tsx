@@ -570,9 +570,10 @@ export function ConnectionTree() {
 
         {isOpen && node.children
           ?.filter((c) => {
-            // 只过滤已加载的对象节点（表/视图/函数）；连接/库/分类不受影响
-            if (!nodeFilter.trim() || c.kind !== 'object') return true;
-            return c.label.toLowerCase().includes(nodeFilter.trim().toLowerCase());
+            // 过滤已加载的库与对象节点（表/视图/函数）；连接与分类节点不受影响
+            const kw = nodeFilter.trim().toLowerCase();
+            if (!kw || c.kind === 'connection' || c.kind === 'category') return true;
+            return c.label.toLowerCase().includes(kw);
           })
           .map((c) => renderNode(c, depth + 1))}
       </div>
@@ -660,7 +661,7 @@ export function ConnectionTree() {
       <div className="shrink-0 border-t border-border px-2 py-1.5">
         <input
           className="input h-7 text-xs"
-          placeholder="过滤表 / 视图 / 函数…"
+          placeholder="过滤库 / 表 / 视图 / 函数…"
           value={nodeFilter}
           onChange={(e) => setNodeFilter(e.target.value)}
         />

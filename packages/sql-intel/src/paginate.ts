@@ -95,7 +95,7 @@ export function planMssqlPaging(
 
 export function planMysqlPaging(userSql: string, paging: PagingRequest): PagingPlan {
   const { limit, offset } = paging;
-  const { orderBy } = extractTopLevelOrderBy(userSql);
+  const { body, orderBy } = extractTopLevelOrderBy(userSql);
   const unstableOrder = orderBy === null;
 
   const idx = scanSql(userSql);
@@ -109,10 +109,12 @@ export function planMysqlPaging(userSql: string, paging: PagingRequest): PagingP
     };
   }
 
-  // MySQL 允许派生表内 ORDER BY，直接包裹即可；保留原 ORDER BY 在内层
+  // ORDER BY 提到外层：MySQL 派生表内的 ORDER BY 不保证保留到结果
+  const inner = orderBy !== null ? body : userSql.trim();
+  const outerOrder = orderBy !== null ? `\nORDER BY ${orderBy}` : '';
   return {
     strategy: 'limit-offset',
-    sql: `SELECT * FROM (\n${userSql.trim()}\n) AS _t LIMIT ? OFFSET ?`,
+    sql: `SELECT * FROM (\n${inner}\n) AS _t${outerOrder} LIMIT ? OFFSET ?`,
     unstableOrder,
     note: unstableOrder ? UNSTABLE_ORDER_NOTE : undefined,
     params: [limit, offset],

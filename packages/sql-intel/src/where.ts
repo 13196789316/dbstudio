@@ -113,3 +113,22 @@ export function buildWhere(conds: FilterCondition[], d: Dialect): string {
   }
   return parts.join('');
 }
+
+/**
+ * 检测「无 WHERE 的 UPDATE/DELETE」（M3 警告用）。
+ * 去注释与字符串后匹配顶层语句，避免误伤子查询里的字面量。
+ */
+export function isUnconditionalWrite(sql: string): boolean {
+  const stripped = sql
+    .replace(/--[^\n]*/g, ' ')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/'(?:[^']|'')*'/g, "''");
+  const re = /\b(UPDATE|DELETE)\b([\s\S]*?)(?=\b(?:UPDATE|DELETE|INSERT|SELECT|CREATE|ALTER|DROP|GO)\b|$)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(stripped))) {
+    const clause = m[2] ?? '';
+    // WHERE 必须出现在该语句里（不跨语句）
+    if (!/\bWHERE\b/i.test(clause)) return true;
+  }
+  return false;
+}

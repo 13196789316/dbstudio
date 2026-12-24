@@ -304,11 +304,16 @@ async function dispatch(
       const detail = await c.describeTable(ref.database, ref.schema ? `${ref.schema}.${ref.table}` : ref.table);
       const filter = p['filter'] ? String(p['filter']) : undefined;
       if (filter) assertSafeFilter(filter); // M4：拒绝语句分隔符
+      // 排序：方向已由 Zod 枚举约束；字段必须是真实列名（白名单）+ 引号转义
+      const colSet = new Set(detail.columns.map((c) => c.name));
+      const sorts = ((p['sorts'] ?? []) as { field: string; dir: 'asc' | 'desc' }[])
+        .filter((s) => colSet.has(s.field))
+        .slice(0, 16);
       const select = buildTableSelect(
         dialect,
         ref,
         detail.columns,
-        undefined,
+        sorts,
         filter
       );
 
