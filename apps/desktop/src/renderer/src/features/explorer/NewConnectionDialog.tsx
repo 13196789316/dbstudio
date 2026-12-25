@@ -4,6 +4,7 @@ import { Button, cn } from '@dbstudio/ui-kit';
 import type { ConnConfig, DbType } from '@dbstudio/shared';
 import { defaultPort, displayDbType } from '@dbstudio/shared';
 import { rpc, errorMessage } from '@/lib/rpc';
+import { ModalShell } from '@/components/ModalShell';
 
 const DB_TYPES: DbType[] = ['mssql', 'mysql', 'mariadb'];
 
@@ -45,7 +46,6 @@ export function NewConnectionDialog({ open, onClose, onSaved, editing }: Props) 
     setError(null);
   }, [open, editing]);
 
-  if (!open) return null;
 
   const switchType = (t: DbType) => {
     setType(t);
@@ -94,10 +94,8 @@ export function NewConnectionDialog({ open, onClose, onSaved, editing }: Props) 
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={onClose}>
+    <ModalShell open={open} onClose={onClose} panelClass="w-[420px]">
       <div
-        className="w-[420px] rounded-lg border border-border bg-surface shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           // 输入框内回车直接保存（复选框/下拉除外）
           const tag = (e.target as HTMLElement).tagName;
@@ -220,7 +218,7 @@ export function NewConnectionDialog({ open, onClose, onSaved, editing }: Props) 
           </div>
         </div>
       </div>
-    </div>
+    </ModalShell>
   );
 }
 

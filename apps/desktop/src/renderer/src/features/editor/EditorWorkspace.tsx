@@ -282,7 +282,7 @@ export function EditorWorkspace() {
             <ContextMenuTrigger asChild>
               <div
                 className={cn(
-                  'group flex h-8 max-w-[200px] cursor-default items-center gap-1.5 rounded-t-md border border-b-0 px-3 text-xs',
+                  'anim-pop-in group flex h-8 max-w-[200px] cursor-default items-center gap-1.5 rounded-t-md border border-b-0 px-3 text-xs',
                   t.id === activeTabId
                     ? 'border-border bg-surface text-fg'
                     : 'border-transparent text-fg-muted hover:text-fg'

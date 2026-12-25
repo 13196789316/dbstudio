@@ -113,3 +113,63 @@ textarea,
 .input::placeholder {
   @apply text-fg-subtle;
 }
+
+/* ---------------- 交互动画（微动效：ease-out 140-200ms，无回弹） ---------------- */
+@keyframes anim-fade-in {
+  from { opacity: 0 }
+  to { opacity: 1 }
+}
+@keyframes anim-pop-in {
+  from { opacity: 0; transform: scale(0.96) translateY(4px) }
+  to { opacity: 1; transform: none }
+}
+@keyframes anim-slide-in-right {
+  from { opacity: 0; transform: translateX(16px) }
+  to { opacity: 1; transform: none }
+}
+@keyframes anim-slide-in-down {
+  from { opacity: 0; transform: translateY(-8px) }
+  to { opacity: 1; transform: none }
+}
+
+.anim-fade-in { animation: anim-fade-in 0.16s ease-out both }
+.anim-pop-in { animation: anim-pop-in 0.16s ease-out both }
+.anim-slide-in-right { animation: anim-slide-in-right 0.18s ease-out both }
+.anim-slide-in-down { animation: anim-slide-in-down 0.18s ease-out both }
+
+/* 退场：配合 usePresence（visible=false 时由 transition 过渡到隐藏） */
+.anim-leave {
+  transition: opacity 0.12s ease-in, transform 0.12s ease-in;
+  opacity: 0;
+}
+.anim-leave-pop {
+  transition: opacity 0.12s ease-in, transform 0.12s ease-in;
+  opacity: 0;
+  transform: scale(0.97);
+}
+.anim-leave-down {
+  transition: opacity 0.12s ease-in, transform 0.12s ease-in;
+  opacity: 0;
+  transform: translateY(-6px);
+}
+.anim-leave-right {
+  transition: opacity 0.12s ease-in, transform 0.12s ease-in;
+  opacity: 0;
+  transform: translateX(12px);
+}
+
+/* 展开/收起（grid-rows 0fr↔1fr 过渡技巧，无需测量高度） */
+.anim-collapse {
+  display: grid;
+  transition: grid-template-rows 0.16s ease-out, opacity 0.16s ease-out;
+}
+
+/* 无障碍：减弱动态效果时全部退化为即时切换 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

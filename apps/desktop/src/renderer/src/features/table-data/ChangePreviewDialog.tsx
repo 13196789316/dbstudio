@@ -7,6 +7,7 @@ import { Button } from '@dbstudio/ui-kit';
 import type { CellValue } from '@dbstudio/shared';
 import { rpc, errorMessage } from '@/lib/rpc';
 import type { TableRef } from '@/stores/workspace';
+import { ModalShell } from '@/components/ModalShell';
 
 export interface TrackedRow {
   original: Record<string, CellValue>;
@@ -107,14 +108,9 @@ export function ChangePreviewDialog({
     }
   };
 
-  if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={onClose}>
-      <div
-        className="flex max-h-[80vh] w-[680px] flex-col rounded-lg border border-border bg-surface shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <ModalShell open={open} onClose={onClose} enter="pop" panelClass="flex max-h-[80vh] w-[680px] flex-col border-">
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <h2 className="text-sm font-semibold text-fg">
             SQL 预览 · {statements.length} 条语句
@@ -192,8 +188,7 @@ export function ChangePreviewDialog({
             确认执行
           </Button>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }
 

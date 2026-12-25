@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { X, Copy, Loader2, CheckCircle2, FileCode2 } from 'lucide-react';
 import { Button, cn } from '@dbstudio/ui-kit';
 import { rpc, errorMessage } from '@/lib/rpc';
+import { usePresence } from '@/lib/usePresence';
 import { useDdlDrawer } from '@/stores/ddlDrawer';
 
 export function DdlDrawer() {
@@ -40,7 +41,8 @@ export function DdlDrawer() {
     };
   }, [open, target]);
 
-  if (!open || !target) return null;
+  const { mounted, visible } = usePresence(!!open && !!target);
+  if (!mounted || !target) return null;
 
   const copy = () => {
     void navigator.clipboard.writeText(ddl);
@@ -49,7 +51,12 @@ export function DdlDrawer() {
   };
 
   return (
-    <div className="flex w-[520px] shrink-0 flex-col border-l border-border bg-surface">
+    <div
+      className={cn(
+        'flex w-[520px] shrink-0 flex-col border-l border-border bg-surface',
+        visible ? 'anim-slide-in-right' : 'anim-leave-right'
+      )}
+    >
       {/* 头部 */}
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
         <FileCode2 size={14} className="shrink-0 text-accent" />

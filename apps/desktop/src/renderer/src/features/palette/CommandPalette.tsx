@@ -18,6 +18,7 @@ import { cn } from '@dbstudio/ui-kit';
 import { useWorkspace } from '@/stores/workspace';
 import { useTheme } from '@/stores/theme';
 import { useTransfer } from '@/stores/transfer';
+import { ModalShell } from '@/components/ModalShell';
 
 export interface PaletteItem {
   id: string;
@@ -206,7 +207,6 @@ export function CommandPalette({ open, onClose, initialQuery = '', onShowShortcu
     el?.scrollIntoView({ block: 'nearest' });
   }, [cursor]);
 
-  if (!open) return null;
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') {
@@ -225,11 +225,7 @@ export function CommandPalette({ open, onClose, initialQuery = '', onShowShortcu
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-[12vh]" onClick={onClose}>
-      <div
-        className="flex max-h-[60vh] w-[560px] flex-col overflow-hidden rounded-lg border border-border bg-surface shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <ModalShell open={open} onClose={onClose} enter="down" containerClass="items-start pt-[12vh]" panelClass="flex max-h-[60vh] w-[560px] flex-col border-">
         <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
           <Search size={14} className="shrink-0 text-fg-subtle" />
           <input
@@ -283,7 +279,6 @@ export function CommandPalette({ open, onClose, initialQuery = '', onShowShortcu
             <Command size={10} /> dbstudio 命令面板
           </span>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

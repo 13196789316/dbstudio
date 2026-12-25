@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
 import { Button } from '@dbstudio/ui-kit';
+import { ModalShell } from '@/components/ModalShell';
 
 interface Props {
   open: boolean;
@@ -38,13 +39,8 @@ const GROUPS: { title: string; items: [string, string][] }[] = [
 ];
 
 export function ShortcutsDialog({ open, onClose }: Props) {
-  if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={onClose}>
-      <div
-        className="w-[520px] rounded-lg border border-border bg-surface shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <ModalShell open={open} onClose={onClose} enter="pop" panelClass="w-[520px] border-">
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <h2 className="text-sm font-semibold text-fg">键盘快捷键</h2>
           <Button variant="ghost" size="icon" onClick={onClose}>
@@ -70,7 +66,6 @@ export function ShortcutsDialog({ open, onClose }: Props) {
             </div>
           ))}
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

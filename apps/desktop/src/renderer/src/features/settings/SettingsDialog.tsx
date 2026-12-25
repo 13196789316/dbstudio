@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react';
 import { X, Palette, History, Info, Check } from 'lucide-react';
 import { Button, cn } from '@dbstudio/ui-kit';
+import { ModalShell } from '@/components/ModalShell';
 import {
   useSettings,
   type AppSettings,
@@ -31,8 +32,6 @@ export function SettingsDialog({ open, onClose }: Props) {
     if (open) setSnapshot(useSettings.getState().settings);
   }, [open]);
 
-  if (!open) return null;
-
   const handleCancel = () => {
     const snap = useSettings.getState().settings;
     if (snapshot && snapshot !== snap) useSettings.getState().set(snapshot);
@@ -40,11 +39,11 @@ export function SettingsDialog({ open, onClose }: Props) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={handleCancel}>
-      <div
-        className="flex h-[520px] w-[720px] flex-col overflow-hidden rounded-lg border border-border bg-surface shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <ModalShell
+      open={open}
+      onClose={handleCancel}
+      panelClass="flex h-[520px] w-[720px] flex-col"
+    >
         {/* 头部 */}
         <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-4">
           <h2 className="text-sm font-semibold text-fg">设置</h2>
@@ -96,8 +95,7 @@ export function SettingsDialog({ open, onClose }: Props) {
             保存
           </Button>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }
 

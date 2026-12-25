@@ -7,6 +7,7 @@ import { X, Eye, Braces, Cog, Play, Loader2, AlertTriangle } from 'lucide-react'
 import { Button } from '@dbstudio/ui-kit';
 import { rpc, errorMessage } from '@/lib/rpc';
 import { useSchemaVersion } from '@/stores/schema';
+import { ModalShell } from '@/components/ModalShell';
 
 export type NewObjectKind = 'view' | 'function' | 'procedure';
 
@@ -97,7 +98,6 @@ export function NewObjectDialog({ open, onClose, connId, database, dialect, kind
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, kind]);
 
-  if (!open) return null;
 
   const meta = KIND_META[kind];
   const Icon = kind === 'view' ? Eye : kind === 'function' ? Braces : Cog;
@@ -122,11 +122,7 @@ export function NewObjectDialog({ open, onClose, connId, database, dialect, kind
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={onClose}>
-      <div
-        className="flex w-[640px] flex-col overflow-hidden rounded-lg border border-border bg-surface shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <ModalShell open={open} onClose={onClose} enter="pop" panelClass="flex w-[640px] flex-col border-">
         <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-4">
           <h2 className="flex items-center gap-2 text-sm font-semibold text-fg">
             <Icon size={14} /> 新建{meta.label}
@@ -181,7 +177,6 @@ export function NewObjectDialog({ open, onClose, connId, database, dialect, kind
             {busy ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} 创建
           </Button>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

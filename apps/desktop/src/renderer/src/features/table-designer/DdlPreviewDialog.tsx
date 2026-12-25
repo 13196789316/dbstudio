@@ -7,6 +7,7 @@ import { Button, cn } from '@dbstudio/ui-kit';
 import type { TableDef } from '@dbstudio/sql-intel';
 import { rpc, errorMessage } from '@/lib/rpc';
 import type { TableRef } from '@/stores/workspace';
+import { ModalShell } from '@/components/ModalShell';
 
 interface Props {
   open: boolean;
@@ -93,7 +94,6 @@ export function DdlPreviewDialog({
     }
   };
 
-  if (!open) return null;
 
   const dangerCount = statements.filter((s) => s.danger).length;
   // H4：MySQL 的 DDL 会隐式提交，事务保护无效
@@ -102,11 +102,7 @@ export function DdlPreviewDialog({
     statements.some((s) => /\b(CREATE|ALTER|DROP|TRUNCATE)\b/i.test(s.sql));
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={onClose}>
-      <div
-        className="flex max-h-[80vh] w-[680px] flex-col rounded-lg border border-border bg-surface shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <ModalShell open={open} onClose={onClose} enter="pop" panelClass="flex max-h-[80vh] w-[680px] flex-col border-">
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <h2 className="flex items-center gap-2 text-sm font-semibold text-fg">
             <CheckCircle2 size={15} /> DDL 预览 · {statements.length} 条语句
@@ -193,7 +189,6 @@ export function DdlPreviewDialog({
             确认执行
           </Button>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

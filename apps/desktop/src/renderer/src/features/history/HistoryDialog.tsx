@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { X, Copy, CheckCircle2, Clock, Loader2 } from 'lucide-react';
 import { cn } from '@dbstudio/ui-kit';
 import { useSettings } from '@/stores/settings';
+import { ModalShell } from '@/components/ModalShell';
 
 interface Props {
   open: boolean;
@@ -54,7 +55,6 @@ export function HistoryDialog({ open, onClose, connId, onOpenSql }: Props) {
     };
   }, [open, connId, settings.historyMaxPerConn]);
 
-  if (!open) return null;
 
   const copy = (r: HistoryRow) => {
     void navigator.clipboard.writeText(r.sql);
@@ -82,11 +82,7 @@ export function HistoryDialog({ open, onClose, connId, onOpenSql }: Props) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={onClose}>
-      <div
-        className="flex h-[560px] w-[720px] flex-col overflow-hidden rounded-lg border border-border bg-surface shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <ModalShell open={open} onClose={onClose} enter="pop" panelClass="flex h-[560px] w-[720px] flex-col border-">
         <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-4">
           <h2 className="flex items-center gap-2 text-sm font-semibold text-fg">
             <Clock size={15} className="text-accent" />
@@ -175,7 +171,6 @@ export function HistoryDialog({ open, onClose, connId, onOpenSql }: Props) {
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

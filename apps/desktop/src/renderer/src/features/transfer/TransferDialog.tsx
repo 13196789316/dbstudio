@@ -8,6 +8,7 @@ import { Button } from '@dbstudio/ui-kit';
 import type { ConnConfig, StreamEvent } from '@dbstudio/shared';
 import { displayDbType } from '@dbstudio/shared';
 import { rpc, rpcStream, errorMessage } from '@/lib/rpc';
+import { ModalShell } from '@/components/ModalShell';
 
 interface Props {
   open: boolean;
@@ -182,7 +183,6 @@ export function TransferDialog({ open, onClose, initialSourceConnId, initialSour
     }
   }, [ifExists, mode, tgtConn, tgtDb, checked, start]);
 
-  if (!open) return null;
 
   const toggle = (t: string) => {
     setChecked((s) => {
@@ -194,11 +194,7 @@ export function TransferDialog({ open, onClose, initialSourceConnId, initialSour
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={onClose}>
-      <div
-        className="flex max-h-[85vh] w-[720px] flex-col rounded-lg border border-border bg-surface shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <ModalShell open={open} onClose={onClose} enter="pop" panelClass="flex max-h-[85vh] w-[720px] flex-col border-">
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <h2 className="text-sm font-semibold text-fg">数据传输</h2>
           <Button variant="ghost" size="icon" onClick={onClose}>
@@ -464,7 +460,6 @@ export function TransferDialog({ open, onClose, initialSourceConnId, initialSour
             <Play size={12} /> {confirming ? '确认执行' : '开始传输'}
           </Button>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

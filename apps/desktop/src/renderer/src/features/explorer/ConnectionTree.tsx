@@ -40,6 +40,7 @@ import { useDdlDrawer } from '@/stores/ddlDrawer';
 import { TreeDragPayload, TREE_DRAG_MIME } from '@/lib/dragdrop';
 import { NewConnectionDialog } from './NewConnectionDialog';
 import { NewObjectDialog, type NewObjectKind } from './NewObjectDialog';
+import { ModalShell } from '@/components/ModalShell';
 
 type NodeKind = 'connection' | 'database' | 'category' | 'object';
 
@@ -662,24 +663,29 @@ export function ConnectionTree() {
           </div>
         )}
 
-        {node.loadState === 'error' && isOpen && (
-          <div
-            className="flex items-start gap-1 py-1 pr-2 text-2xs text-danger"
-            style={{ paddingLeft: 8 + (depth + 1) * 14 }}
-          >
-            <AlertCircle size={11} className="mt-0.5 shrink-0" />
-            <span className="selectable">{node.errorText}</span>
-          </div>
-        )}
+        {/* 子级：grid-rows 0fr↔1fr 高度过渡（展开/收起动画） */}
+        <div className="anim-collapse" style={{ gridTemplateRows: isOpen ? '1fr' : '0fr' }}>
+          <div className="overflow-hidden">
+            {node.loadState === 'error' && (
+              <div
+                className="flex items-start gap-1 py-1 pr-2 text-2xs text-danger"
+                style={{ paddingLeft: 8 + (depth + 1) * 14 }}
+              >
+                <AlertCircle size={11} className="mt-0.5 shrink-0" />
+                <span className="selectable">{node.errorText}</span>
+              </div>
+            )}
 
-        {isOpen && node.children
-          ?.filter((c) => {
-            // 过滤已加载的库与对象节点（表/视图/函数）；连接与分类节点不受影响
-            const kw = nodeFilter.trim().toLowerCase();
-            if (!kw || c.kind === 'connection' || c.kind === 'category') return true;
-            return c.label.toLowerCase().includes(kw);
-          })
-          .map((c) => renderNode(c, depth + 1))}
+            {node.children
+              ?.filter((c) => {
+                // 过滤已加载的库与对象节点（表/视图/函数）；连接与分类节点不受影响
+                const kw = nodeFilter.trim().toLowerCase();
+                if (!kw || c.kind === 'connection' || c.kind === 'category') return true;
+                return c.label.toLowerCase().includes(kw);
+              })
+              .map((c) => renderNode(c, depth + 1))}
+          </div>
+        </div>
       </div>
     );
   };
@@ -714,7 +720,7 @@ export function ConnectionTree() {
       {notice && (
         <div
           className={cn(
-            'flex items-center gap-1.5 border-b border-border px-2 py-1.5 text-2xs',
+            'anim-slide-in-down flex items-center gap-1.5 border-b border-border px-2 py-1.5 text-2xs',
             notice.kind === 'ok' ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger'
           )}
         >
@@ -800,12 +806,7 @@ export function ConnectionTree() {
       />
 
       {/* 导出选项 */}
-      {showExport && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setShowExport(false)}>
-          <div
-            className="w-[420px] rounded-lg border border-border bg-surface shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
+      <ModalShell open={showExport} onClose={() => setShowExport(false)} panelClass="w-[420px]">
             <div className="flex items-center justify-between border-b border-border px-4 py-3">
               <h2 className="text-sm font-semibold text-fg">导出连接配置</h2>
               <button className="rounded p-1 text-fg-subtle hover:bg-surface-2" onClick={() => setShowExport(false)}>
@@ -873,9 +874,7 @@ export function ConnectionTree() {
                 <Download size={12} /> 导出
               </Button>
             </div>
-          </div>
-        </div>
-      )}
+      </ModalShell>
       <NewConnectionDialog
         open={!!editingConn}
         editing={editingConn ?? undefined}

@@ -16,6 +16,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { Button, cn } from '@dbstudio/ui-kit';
+import { Collapse } from '@/components/Collapse';
 import type { CellValue, ColumnInfo, ResultSetMeta, RowBatch } from '@dbstudio/shared';
 import { rpc, errorMessage } from '@/lib/rpc';
 import { ResultGrid, type CellState, type RowState } from '@/features/grid/ResultGrid';
@@ -445,7 +446,7 @@ export function TableDataTab({ connId, table, dialect }: Props) {
       </div>
 
       {/* 内联筛选条件条（不遮挡数据，方便从网格复制值粘入） */}
-      {showFilterBar && (
+      <Collapse open={showFilterBar}>
         <FilterBar
           columns={columns.map((c) => ({ name: c.name, rawType: c.rawType }))}
           dialect={dialect}
@@ -466,10 +467,10 @@ export function TableDataTab({ connId, table, dialect }: Props) {
             void load(1, '');
           }}
         />
-      )}
+      </Collapse>
 
       {/* 内联排序条件条（列头快捷排序会覆盖这里） */}
-      {showSortBar && (
+      <Collapse open={showSortBar}>
         <SortBar
           columns={columns.map((c) => ({ name: c.name }))}
           sorts={sortDraft}
@@ -484,11 +485,11 @@ export function TableDataTab({ connId, table, dialect }: Props) {
             void load(1, appliedFilter, []);
           }}
         />
-      )}
+      </Collapse>
 
       {/* 提示 */}
       {notice?.kind === 'err' && (
-        <div className="border-b border-danger/30 bg-danger/5 px-3 py-1.5 text-2xs text-danger">
+        <div className="anim-slide-in-down border-b border-danger/30 bg-danger/5 px-3 py-1.5 text-2xs text-danger">
           {notice.text}
         </div>
       )}

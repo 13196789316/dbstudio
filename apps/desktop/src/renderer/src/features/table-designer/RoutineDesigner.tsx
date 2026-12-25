@@ -292,14 +292,14 @@ export function RoutineDesigner({ connId, table, objectKind, isNew, dialect }: P
       </div>
 
       {notice?.kind === 'err' && (
-        <div className="border-b border-danger/30 bg-danger/5 px-3 py-1.5 text-2xs text-danger">
+        <div className="anim-slide-in-down border-b border-danger/30 bg-danger/5 px-3 py-1.5 text-2xs text-danger">
           {notice.text}
         </div>
       )}
 
       {/* 执行确认 */}
       {plan && (
-        <div className="shrink-0 border-b border-border bg-warning/5 px-3 py-2">
+        <div className="anim-slide-in-down shrink-0 border-b border-border bg-warning/5 px-3 py-2">
           <div className="mb-1 flex items-center gap-1.5 text-2xs font-medium text-warning">
             <ShieldAlert size={12} /> 确认执行 · {plan.label}（{plan.statements.length} 条）
           </div>

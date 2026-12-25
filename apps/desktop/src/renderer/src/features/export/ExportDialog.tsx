@@ -4,6 +4,7 @@ import { Button, cn } from '@dbstudio/ui-kit';
 import type { ColumnMeta, RowBatch, StreamEvent } from '@dbstudio/shared';
 import { rpc, rpcStream, errorMessage } from '@/lib/rpc';
 import { useWorkspace } from '@/stores/workspace';
+import { ModalShell } from '@/components/ModalShell';
 
 type Format = 'csv' | 'json' | 'sql';
 
@@ -31,7 +32,6 @@ export function ExportDialog({ open, onClose }: Props) {
   const [error, setError] = useState<string | null>(null);
   const cancelRef = useRef<(() => void) | null>(null);
 
-  if (!open) return null;
 
   const pickPath = async () => {
     const res = await rpc('app.pickSavePath', {
@@ -82,11 +82,7 @@ export function ExportDialog({ open, onClose }: Props) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={onClose}>
-      <div
-        className="w-[440px] rounded-lg border border-border bg-surface shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <ModalShell open={open} onClose={onClose} enter="pop" panelClass="w-[440px] border-">
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <h2 className="flex items-center gap-2 text-sm font-semibold text-fg">
             <FileDown size={15} /> 导出结果
@@ -194,8 +190,7 @@ export function ExportDialog({ open, onClose }: Props) {
           )}
           <ExportRunButton onRun={start} disabled={!path || running} running={running} />
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }
 
