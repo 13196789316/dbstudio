@@ -48,7 +48,7 @@ export function AppSplash({ open, onDone }: Props) {
   return (
     <div
       className={cn(
-        'fixed inset-0 z-[999] flex select-none flex-col items-center justify-center bg-black',
+        'fixed inset-0 z-[999] flex select-none flex-col items-center justify-center bg-white',
         visible ? 'anim-fade-in' : 'anim-leave'
       )}
       onClick={onDone}
@@ -63,7 +63,7 @@ export function AppSplash({ open, onDone }: Props) {
         </div>
       </div>
       {/* 文字 */}
-      <div className="splash-text mt-6 text-[30px] font-semibold tracking-tight text-white">
+      <div className="splash-text mt-6 text-[30px] font-semibold tracking-tight text-slate-900">
         dbstudio
       </div>
     </div>

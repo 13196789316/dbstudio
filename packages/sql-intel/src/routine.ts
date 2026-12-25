@@ -4,7 +4,7 @@
  * 解析失败返回 null，上层回退纯 SQL 编辑。
  */
 import type { Dialect } from './changes.ts';
-import { qMssqlName, qMysqlName } from './quote.ts';
+import { qMssqlName, qMysqlName, qPgName } from './quote.ts';
 
 export type ParamMode = 'IN' | 'OUT' | 'INOUT';
 
@@ -183,7 +183,7 @@ function parseOneParam(p: string, d: Dialect): RoutineParam | null {
 
 export function parseRoutine(sql: string, d: Dialect): RoutineSignature | null {
   const s = sql.trim();
-  const cm = /\bCREATE\s+(?:OR\s+ALTER\s+)?(PROC|PROCEDURE|FUNCTION)\b/i.exec(s);
+  const cm = /\bCREATE\s+(?:OR\s+(?:ALTER|REPLACE)\s+)?(PROC|PROCEDURE|FUNCTION)\b/i.exec(s);
   if (!cm) return null;
   const kind: RoutineSignature['kind'] = /^fun/i.test(cm[1]) ? 'function' : 'procedure';
   let pos = cm.index + cm[0].length;
@@ -275,11 +275,13 @@ export function buildRoutine(
   d: Dialect,
   ref: { database: string; schema?: string }
 ): string {
-  const q = d === 'mssql' ? qMssqlName : qMysqlName;
+  const q = d === 'mssql' ? qMssqlName : d === 'pg' ? qPgName : qMysqlName;
   const target =
     d === 'mssql'
       ? `${q(ref.schema ?? 'dbo')}.${q(def.name)}`
-      : `${q(ref.database)}.${q(def.name)}`;
+      : d === 'pg'
+        ? `${q(ref.schema ?? 'public')}.${q(def.name)}` // PG 连接绑定单库，两段名
+        : `${q(ref.database)}.${q(def.name)}`;
 
   const paramTexts = def.params
     .filter((p) => p.name.trim() && p.type.trim())

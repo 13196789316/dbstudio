@@ -386,6 +386,7 @@ async function dispatch(
         })),
         primaryKey: detail.columns.filter((col) => col.isPrimaryKey).map((col) => col.name),
         comment: detail.comment,
+        indexes: detail.indexes,
       };
       return { def: def as unknown as Record<string, unknown>, dialect: c.type === 'mssql' ? 'mssql' : c.type === 'pg' ? 'pg' : 'mysql' };
     }
@@ -415,6 +416,11 @@ async function dispatch(
       const dialect = c.type === 'mssql' ? 'mssql' : c.type === 'pg' ? 'pg' : 'mysql';
       const def = p['def'] as unknown as TableDef;
       const stmts = generateCreateTable(def, dialect, ref);
+      // 新表带的普通索引 → CREATE INDEX 语句
+      const idxOps = diffTable({ columns: [], primaryKey: [] }, def).filter(
+        (o) => o.kind === 'addIndex'
+      );
+      stmts.push(...generateDdl(idxOps, dialect, ref));
 
       if (p['dryRun']) return { statements: stmts, ok: true };
       if (stmts.some((s) => s.danger)) return { statements: stmts, ok: false };

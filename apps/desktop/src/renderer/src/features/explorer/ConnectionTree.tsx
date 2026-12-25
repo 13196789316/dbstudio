@@ -284,11 +284,15 @@ export function ConnectionTree() {
     if (!isOpen && node.loadState === 'error') void loadChildren(node);
   };
 
-  /** 子级过滤（与渲染一致）：连接/分类不过滤，库与对象按关键字 */
-  const filterChild = useCallback((c: TreeNode) => {
+  /**
+   * 关键字过滤（与渲染一致）：**子树匹配** —— 自身匹配或任一后代匹配即显示。
+   * 否则库名不匹配时整棵子树被隐藏，表/视图/函数/存储过程永远搜不到。
+   */
+  const matchSubtree = useCallback((n: TreeNode): boolean => {
     const kw = nodeFilter.trim().toLowerCase();
-    if (!kw || c.kind === 'connection' || c.kind === 'category') return true;
-    return c.label.toLowerCase().includes(kw);
+    if (!kw) return true;
+    if (n.label.toLowerCase().includes(kw)) return true;
+    return !!n.children?.some(matchSubtree);
   }, [nodeFilter]);
 
   /* ---------------- 键盘导航 ----------------
@@ -300,12 +304,12 @@ export function ConnectionTree() {
       for (const n of nodes) {
         if (parent) parentOf.set(n.id, parent);
         list.push(n);
-        if (expanded.has(n.id) && n.children) walk(n.children.filter(filterChild), n);
+        if (expanded.has(n.id) && n.children) walk(n.children.filter(matchSubtree), n);
       }
     };
     walk(roots);
     return { list, parentOf };
-  }, [roots, expanded, filterChild]);
+  }, [roots, expanded, matchSubtree]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -346,7 +350,7 @@ export function ConnectionTree() {
         e.preventDefault();
         if (!expanded.has(node.id)) toggle(node);
         else {
-          const kids = node.children?.filter(filterChild);
+          const kids = node.children?.filter(matchSubtree);
           if (kids && kids.length > 0) setSelected(kids[0].id);
         }
       } else {
@@ -365,7 +369,7 @@ export function ConnectionTree() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [visibleNodes, selected, filterChild, treeHover]);
+  }, [visibleNodes, selected, matchSubtree, treeHover]);
 
   const removeConn = async (id: string) => {
     try {
@@ -802,7 +806,7 @@ export function ConnectionTree() {
             )}
 
             {node.children
-              ?.filter(filterChild)
+              ?.filter(matchSubtree)
               .map((c) => renderNode(c, depth + 1))}
           </div>
         </div>

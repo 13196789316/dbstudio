@@ -162,3 +162,15 @@ test('参数行注释剥离（F_Split 实况）', () => {
   assert.match(def!.returnRaw ?? '', /^RETURNS @SplitStringsTable TABLE/);
   assert.match(def!.returnRaw ?? '', /\[id\] int identity\(1,1\)/);
 });
+
+test('PG 函数：CREATE OR REPLACE 可解析（参数入网格）', () => {
+  const def = parseRoutine(
+    'CREATE OR REPLACE FUNCTION public.f_split(x integer, OUT y integer)\nRETURNS integer\nAS $function$\nBEGIN\n  RETURN x;\nEND;\n$function$\n LANGUAGE plpgsql',
+    'pg'
+  );
+  assert.ok(def, 'parse should succeed');
+  assert.equal(def!.name, 'f_split');
+  assert.equal(def!.params.length, 2);
+  assert.equal(def!.params[1].mode, 'OUT');
+  assert.match(def!.body, /\$function\$/);
+});

@@ -6,6 +6,7 @@
  */
 import type { TableRef } from './changes.ts';
 import type { Dialect } from './changes.ts';
+import type { IndexInfo } from '@dbstudio/shared';
 import { qMssqlName, qMysqlName, qPgName } from './quote.ts';
 
 export type { Dialect };
@@ -29,6 +30,8 @@ export interface TableDef {
   columns: ColumnDef[];
   primaryKey: string[];
   comment?: string;
+  /** 非主键索引（主键由 primaryKey 字段管理） */
+  indexes?: IndexInfo[];
 }
 
 export type DdlOp =
@@ -38,6 +41,8 @@ export type DdlOp =
   | { kind: 'renameColumn'; from: string; to: string }
   | { kind: 'setPrimaryKey'; before: string[]; after: string[] }
   | { kind: 'setTableComment'; before?: string; after?: string }
+  | { kind: 'addIndex'; index: IndexInfo }
+  | { kind: 'dropIndex'; name: string; index: IndexInfo }
   | { kind: 'setColumnComment'; name: string; before?: string; after?: string; /** MySQL MODIFY 需重述完整列定义 */ column: ColumnDef };
 
 export interface DdlStatement {
@@ -210,6 +215,20 @@ export function diffTable(before: TableDef, after: TableDef): DdlOp[] {
   const pkAfter = [...after.primaryKey].sort().join(',');
   if (pkBefore !== pkAfter) {
     ops.push({ kind: 'setPrimaryKey', before: before.primaryKey, after: after.primaryKey });
+  }
+
+  // 索引（非主键：主键由 primaryKey 管理）
+  const idxBefore = new Map(
+    (before.indexes ?? []).filter((i) => !i.primary).map((i) => [i.name, i])
+  );
+  const idxAfter = new Map(
+    (after.indexes ?? []).filter((i) => !i.primary).map((i) => [i.name, i])
+  );
+  for (const [name, ix] of idxAfter) {
+    if (!idxBefore.has(name)) ops.push({ kind: 'addIndex', index: ix });
+  }
+  for (const [name, ix] of idxBefore) {
+    if (!idxAfter.has(name)) ops.push({ kind: 'dropIndex', name, index: ix });
   }
 
   // 表注释
@@ -444,6 +463,32 @@ export function generateDdl(ops: DdlOp[], d: Dialect, ref: TableRef): DdlStateme
             label: op.after ? '设置表注释' : '清除表注释',
           });
         }
+        break;
+      }
+      case 'addIndex': {
+        const cols = op.index.columns.map((c) => q(d, c)).join(', ');
+        const u = op.index.unique ? 'UNIQUE ' : '';
+        out.push({
+          sql:
+            d === 'mssql'
+              ? `CREATE ${u}INDEX ${q(d, op.index.name)} ON ${target} (${cols});`
+              : d === 'pg'
+                ? `CREATE ${u}INDEX ${q(d, op.index.name)} ON ${target} (${cols});`
+                : `CREATE ${u}INDEX \`${op.index.name.replace(/`/g, '``')}\` ON ${target} (${cols});`,
+          label: `新建索引 ${op.index.name}${op.index.unique ? '（唯一）' : ''}`,
+        });
+        break;
+      }
+      case 'dropIndex': {
+        out.push({
+          sql:
+            d === 'mssql'
+              ? `DROP INDEX ${q(d, op.name)} ON ${target};`
+              : d === 'pg'
+                ? `DROP INDEX ${q(d, ref.schema ?? 'public')}.${q(d, op.name)};`
+                : `DROP INDEX \`${op.name.replace(/`/g, '``')}\` ON ${target};`,
+          label: `删除索引 ${op.name}`,
+        });
         break;
       }
       case 'setColumnComment': {

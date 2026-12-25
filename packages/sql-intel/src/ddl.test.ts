@@ -282,3 +282,38 @@ test('planAlterDefinition：PG 已带 OR REPLACE 不叠加', () => {
   assert.match(p.statements[0], /^CREATE OR REPLACE FUNCTION/);
   assert.equal(p.danger, undefined);
 });
+
+test('索引 diff：新增/删除普通索引，主键索引不动', () => {
+  const before: TableDef = {
+    columns: [col()],
+    primaryKey: ['id'],
+    indexes: [
+      { name: 'PK_users', columns: ['id'], unique: true, primary: true },
+      { name: 'ix_old', columns: ['name'], unique: false, primary: false },
+    ],
+  };
+  const after: TableDef = {
+    columns: [col()],
+    primaryKey: ['id'],
+    indexes: [
+      { name: 'PK_users', columns: ['id'], unique: true, primary: true },
+      { name: 'ix_new', columns: ['a', 'b'], unique: true, primary: false },
+    ],
+  };
+  const ops = diffTable(before, after).map((o) => o.kind);
+  assert.ok(ops.includes('addIndex'), JSON.stringify(ops));
+  assert.ok(ops.includes('dropIndex'), JSON.stringify(ops));
+  assert.ok(!ops.includes('setPrimaryKey'), 'PK 索引不应触发主键变更');
+});
+
+test('索引 DDL：三方言语法', () => {
+  const ix = { name: 'ix_a', columns: ['a', 'b'], unique: true, primary: false };
+  const ms = generateDdl([{ kind: 'addIndex', index: ix }], 'mssql', ref);
+  assert.match(ms[0].sql, /CREATE UNIQUE INDEX \[ix_a\] ON \[shop\]\.\[dbo\]\.\[users\] \(\[a\], \[b\]\)/);
+  const msDrop = generateDdl([{ kind: 'dropIndex', name: 'ix_a', index: ix }], 'mssql', ref);
+  assert.match(msDrop[0].sql, /DROP INDEX \[ix_a\] ON \[shop\]/);
+  const my = generateDdl([{ kind: 'addIndex', index: ix }], 'mysql', ref);
+  assert.match(my[0].sql, /CREATE UNIQUE INDEX `ix_a` ON `shop`\.`users`/);
+  const pg = generateDdl([{ kind: 'dropIndex', name: 'ix_a', index: ix }], 'pg', ref);
+  assert.match(pg[0].sql, /DROP INDEX "dbo"\."ix_a";/);
+});

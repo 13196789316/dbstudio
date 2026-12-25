@@ -24,6 +24,7 @@ export function TableDesigner({ connId, table, isNew }: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showPreview, setShowPreview] = useState(false);
+  const [tab, setTab] = useState<'columns' | 'indexes'>('columns');
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   /** 新建表：表名在 Tab 里输入（表 ref 是入参，不能直接改） */
   const [newName, setNewName] = useState('');
@@ -126,6 +127,42 @@ export function TableDesigner({ connId, table, isNew }: Props) {
     });
   };
 
+  /* ---------------- 索引编辑 ---------------- */
+  const visibleIndexes = (after?.indexes ?? []).filter((ix) => !ix.primary);
+  const updateIdx = (ix: { name: string }, patch: Partial<{ name: string; columns: string[]; unique: boolean }>) => {
+    setAfter((d) =>
+      d
+        ? {
+            ...d,
+            indexes: (d.indexes ?? []).map((x) => (x.name === ix.name ? { ...x, ...patch } : x)),
+          }
+        : d
+    );
+  };
+  const addIdx = () => {
+    setAfter((d) => {
+      if (!d) return d;
+      const n = (d.indexes ?? []).filter((i) => !i.primary).length + 1;
+      return {
+        ...d,
+        indexes: [
+          ...(d.indexes ?? []),
+          {
+            name: `ix_${d.columns[0]?.name ?? 'col'}_${n}`,
+            columns: d.columns[0] ? [d.columns[0].name] : [],
+            unique: false,
+            primary: false,
+          },
+        ],
+      };
+    });
+  };
+  const removeIdx = (name: string) => {
+    setAfter((d) =>
+      d ? { ...d, indexes: (d.indexes ?? []).filter((x) => x.name !== name) } : d
+    );
+  };
+
   const catalog: TypeEntry[] = typeCatalog(dialect);
 
   return (
@@ -165,7 +202,9 @@ export function TableDesigner({ connId, table, isNew }: Props) {
           )}
           <span>
             {isNew ? '新建表' : `${table.schema ? `${table.schema}.` : ''}${table.table}`}
-            {after ? ` · ${after.columns.length} 列` : ''}
+            {after
+              ? ` · ${after.columns.length} 列 · ${(after.indexes ?? []).filter((i) => !i.primary).length} 索引`
+              : ''}
           </span>
         </div>
       </div>
@@ -187,12 +226,112 @@ export function TableDesigner({ connId, table, isNew }: Props) {
         </div>
       )}
 
+      {/* 页签：列 / 索引 */}
+      {after && (
+        <div className="flex shrink-0 items-center gap-1 border-b border-border px-3 pt-1.5">
+          {(
+            [
+              ['columns', '列'],
+              ['indexes', '索引'],
+            ] as [('columns' | 'indexes'), string][]
+          ).map(([k, label]) => (
+            <button
+              key={k}
+              className={cn(
+                'rounded-t-md border border-b-0 px-3 py-1 text-xs transition-colors',
+                tab === k
+                  ? 'border-border bg-surface font-medium text-fg'
+                  : 'border-transparent text-fg-muted hover:text-fg'
+              )}
+              onClick={() => setTab(k)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="min-h-0 flex-1 overflow-auto">
         {error ? (
           <div className="flex h-full items-center justify-center text-xs text-danger">{error}</div>
         ) : loading || !after ? (
           <div className="flex h-full items-center justify-center text-fg-subtle">
             <Loader2 size={16} className="animate-spin" />
+          </div>
+        ) : tab === 'indexes' ? (
+          <div className="px-3 py-2">
+            <div className="mb-1 flex items-center gap-2">
+              <span className="text-xs font-medium text-fg">索引</span>
+              <button
+                className="flex items-center gap-1 rounded border border-dashed border-border px-2 py-0.5 text-2xs text-accent hover:bg-surface-2"
+                onClick={addIdx}
+              >
+                <Plus size={11} /> 添加索引
+              </button>
+              <span className="text-2xs text-fg-subtle">主键索引由「主键」列管理，此处仅维护普通索引</span>
+            </div>
+            <table className="w-full text-xs">
+              <thead className="text-2xs text-fg-muted">
+                <tr className="border-b border-border">
+                  <th className="w-[220px] px-2 py-1 text-left">索引名</th>
+                  <th className="w-[70px] px-2 py-1 text-center">唯一</th>
+                  <th className="px-2 py-1 text-left">列（逗号分隔，按序）</th>
+                  <th className="w-10" />
+                </tr>
+              </thead>
+              <tbody>
+                {visibleIndexes.map((ix) => (
+                  <tr key={ix.name} className="border-b border-border/50 hover:bg-surface-2/40">
+                    <td className="px-2 py-1">
+                      <input
+                        className="input h-6 px-1.5 text-xs"
+                        value={ix.name}
+                        onChange={(e) => updateIdx(ix, { name: e.target.value })}
+                      />
+                    </td>
+                    <td className="px-2 py-1 text-center">
+                      <input
+                        type="checkbox"
+                        className="accent-accent"
+                        checked={ix.unique}
+                        onChange={(e) => updateIdx(ix, { unique: e.target.checked })}
+                      />
+                    </td>
+                    <td className="px-2 py-1">
+                      <input
+                        className="input h-6 px-1.5 text-xs"
+                        value={ix.columns.join(', ')}
+                        placeholder="col1, col2"
+                        onChange={(e) =>
+                          updateIdx(ix, {
+                            columns: e.target.value
+                              .split(',')
+                              .map((c) => c.trim())
+                              .filter(Boolean),
+                          })
+                        }
+                      />
+                    </td>
+                    <td className="px-1 text-center">
+                      <button
+                        className="rounded p-1 text-danger hover:bg-danger/10"
+                        title="删除索引"
+                        onClick={() => removeIdx(ix.name)}
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {visibleIndexes.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="px-2 py-3 text-center text-2xs text-fg-subtle">
+                      暂无普通索引，点「添加索引」新建
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
           </div>
         ) : (
           <table className="w-full text-xs">
@@ -387,5 +526,8 @@ function normalize(d: TableDef): TableDef {
     })),
     primaryKey: [...d.primaryKey].sort(),
     comment: d.comment,
+    indexes: [...(d.indexes ?? [])]
+      .map((ix) => ({ ...ix, columns: [...ix.columns] }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
   };
 }

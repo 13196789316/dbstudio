@@ -462,11 +462,36 @@ export class PgConnection implements Connection {
       };
     });
 
+    // 索引（information_schema.statistics，与 MySQL 形状一致）
+    const { rows: ixRows } = await this.sql(
+      `SELECT index_name, non_unique, seq_in_index, column_name
+       FROM information_schema.statistics
+       WHERE table_schema = $1::text AND table_name = $2::text
+       ORDER BY index_name, seq_in_index`,
+      [tschema, tname],
+      db
+    );
+    const ixMap = new Map<string, IndexInfo>();
+    for (const r of ixRows) {
+      const name = String(r['index_name']);
+      let entry = ixMap.get(name);
+      if (!entry) {
+        entry = {
+          name,
+          columns: [],
+          unique: Number(r['non_unique']) === 0,
+          primary: name === 'pkey',
+        };
+        ixMap.set(name, entry);
+      }
+      entry.columns.push(String(r['column_name']));
+    }
+
     return {
       schema: tschema,
       table: tname,
       columns,
-      indexes: [] as IndexInfo[],
+      indexes: [...ixMap.values()],
       comment: tcRows[0]?.['comment'] ? String(tcRows[0]['comment']) : undefined,
     };
   }
