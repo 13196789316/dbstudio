@@ -6,6 +6,7 @@ import { X, Loader2, CheckCircle2, AlertTriangle, ShieldAlert } from 'lucide-rea
 import { Button, cn } from '@dbstudio/ui-kit';
 import type { TableDef } from '@dbstudio/sql-intel';
 import { rpc, errorMessage } from '@/lib/rpc';
+import { SqlCode } from '@/components/SqlCode';
 import type { TableRef } from '@/stores/workspace';
 import { ModalShell } from '@/components/ModalShell';
 
@@ -152,9 +153,7 @@ export function DdlPreviewDialog({
                     <span>{s.label}</span>
                     {s.danger && <span className="ml-auto">⚠ {s.danger}</span>}
                   </div>
-                  <pre className="selectable overflow-x-auto px-2.5 py-2 font-mono text-2xs leading-relaxed text-fg">
-                    {s.sql}
-                  </pre>
+                  <SqlCode value={s.sql} dialect={dialect ?? 'mssql'} className="border-0 bg-transparent" minHeight={36} />
                 </div>
               ))}
             </div>

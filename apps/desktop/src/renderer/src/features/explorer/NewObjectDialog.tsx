@@ -7,6 +7,7 @@ import { X, Eye, Braces, Cog, Play, Loader2, AlertTriangle } from 'lucide-react'
 import { Button } from '@dbstudio/ui-kit';
 import { rpc, errorMessage } from '@/lib/rpc';
 import { useSchemaVersion } from '@/stores/schema';
+import { SqlCode } from '@/components/SqlCode';
 import { ModalShell } from '@/components/ModalShell';
 
 export type NewObjectKind = 'view' | 'function' | 'procedure';
@@ -146,14 +147,14 @@ export function NewObjectDialog({ open, onClose, connId, database, dialect, kind
 
           <div className="flex flex-col gap-1">
             <span className="text-xs text-fg-muted">定义语句</span>
-            <textarea
-              className="input min-h-[200px] resize-y px-2 py-1.5 font-mono text-xs leading-relaxed"
-              spellCheck={false}
+            <SqlCode
               value={sql}
-              onChange={(e) => {
+              onChange={(v) => {
                 setTouched(true);
-                setSql(e.target.value);
+                setSql(v);
               }}
+              dialect={dialect}
+              minHeight={200}
             />
             {!sqlOk && sql.trim().length > 0 && (
               <span className="flex items-center gap-1 text-2xs text-warning">

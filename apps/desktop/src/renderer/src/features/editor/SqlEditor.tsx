@@ -16,6 +16,8 @@ import {
   closeBracketsKeymap,
 } from '@codemirror/autocomplete';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
+import { syntaxHighlighting } from '@codemirror/language';
+import { sqlHighlightStyle } from '@/lib/sqlHighlight';
 import {
   sql,
   MySQL,
@@ -167,6 +169,7 @@ export const SqlEditor = forwardRef<SqlEditorHandle, SqlEditorProps>(function Sq
         closeBrackets(),
         autocompletion({ activateOnTyping: true }),
         highlightSelectionMatches(),
+        syntaxHighlighting(sqlHighlightStyle),
         keymap.of([
           {
             key: 'Mod-Enter',

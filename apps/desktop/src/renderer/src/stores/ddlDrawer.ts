@@ -6,6 +6,8 @@ export interface DdlTarget {
   database: string;
   schema?: string;
   table: string;
+  /** 高亮方言（SQL 预览用） */
+  dialect?: 'mssql' | 'mysql' | 'pg';
 }
 
 interface DdlState {

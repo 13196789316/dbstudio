@@ -33,6 +33,7 @@ import { rpc, errorMessage } from '@/lib/rpc';
 import type { TableRef } from '@/stores/workspace';
 import { useSchemaVersion } from '@/stores/schema';
 import { HSplitter } from '@/components/HSplitter';
+import { SqlCode } from '@/components/SqlCode';
 import { DefinitionDesigner } from './DefinitionDesigner';
 
 interface Props {
@@ -507,11 +508,13 @@ export function RoutineDesigner({ connId, table, objectKind, isNew, dialect }: P
           {/* 主体 */}
           <div className="flex min-h-0 flex-1 flex-col px-3 pb-2 pt-2">
             <div className="mb-1 text-xs font-medium text-fg">主体</div>
-            <textarea
-              className="input min-h-0 w-full flex-1 resize-none px-2 py-1.5 font-mono text-xs leading-relaxed"
-              spellCheck={false}
+            <SqlCode
               value={effDef.body}
-              onChange={(e) => setDef((d) => (d ? { ...d, body: e.target.value } : d))}
+              onChange={(v) => setDef((d) => (d ? { ...d, body: v } : d))}
+              dialect={dialect}
+              fit
+              className="min-h-0 flex-1 border-0"
+              minHeight={120}
             />
           </div>
 
@@ -524,9 +527,13 @@ export function RoutineDesigner({ connId, table, objectKind, isNew, dialect }: P
           >
             <div className="flex h-full flex-col px-3 py-1.5">
               <div className="mb-0.5 shrink-0 text-2xs text-fg-subtle">生成的定义</div>
-              <pre className="selectable min-h-0 flex-1 overflow-auto whitespace-pre-wrap font-mono text-2xs text-fg-muted">
-                {createSql || '（填写名称后生成）'}
-              </pre>
+              <SqlCode
+                value={createSql || '-- （填写名称后生成）'}
+                dialect={dialect}
+                fit
+                className="min-h-0 flex-1 border-0 bg-transparent"
+                minHeight={48}
+              />
             </div>
           </div>
         </div>

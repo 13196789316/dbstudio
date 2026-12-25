@@ -8,6 +8,7 @@ import { RefreshCw, Save, Loader2, AlertTriangle, ShieldAlert, CheckCircle2, XCi
 import { Button, cn } from '@dbstudio/ui-kit';
 import { planAlterDefinition, type AlterPlan } from '@dbstudio/sql-intel';
 import { rpc, errorMessage } from '@/lib/rpc';
+import { SqlCode } from '@/components/SqlCode';
 import type { TableRef } from '@/stores/workspace';
 import { useSchemaVersion } from '@/stores/schema';
 
@@ -163,12 +164,7 @@ export function DefinitionDesigner({ connId, table, objectKind, dialect }: Props
             <Loader2 size={16} className="animate-spin" />
           </div>
         ) : (
-          <textarea
-            className="h-full w-full resize-none border-0 bg-surface px-4 py-3 font-mono text-xs leading-relaxed text-fg outline-none"
-            spellCheck={false}
-            value={sql}
-            onChange={(e) => setSql(e.target.value)}
-          />
+          <SqlCode value={sql} onChange={setSql} dialect={dialect} fit className="h-full border-0" minHeight={160} />
         )}
       </div>
 

@@ -660,11 +660,13 @@ export function ConnectionTree() {
           onSelect={() => {
             const ref = node.payload?.tableRef;
             if (ref && node.connId) {
+              const t = conns.find((c) => c.id === node.connId)?.type;
               useDdlDrawer.getState().show({
                 connId: node.connId,
                 database: ref.database,
                 schema: ref.schema,
                 table: ref.table,
+                dialect: t === 'mssql' ? 'mssql' : t === 'pg' ? 'pg' : 'mysql',
               });
             }
           }}

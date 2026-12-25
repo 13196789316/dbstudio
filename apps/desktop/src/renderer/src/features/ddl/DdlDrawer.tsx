@@ -9,6 +9,7 @@ import { Button, cn } from '@dbstudio/ui-kit';
 import { rpc, errorMessage } from '@/lib/rpc';
 import { usePresence } from '@/lib/usePresence';
 import { useDdlDrawer } from '@/stores/ddlDrawer';
+import { SqlCode } from '@/components/SqlCode';
 
 export function DdlDrawer() {
   const { open, target, close } = useDdlDrawer();
@@ -93,7 +94,7 @@ export function DdlDrawer() {
         ) : error ? (
           <div className="p-3 text-xs text-danger">{error}</div>
         ) : (
-          <pre className="selectable p-3 font-mono text-2xs leading-relaxed text-fg">{ddl}</pre>
+          <SqlCode value={ddl} dialect={target.dialect ?? 'mssql'} fit className="h-full border-0" minHeight={120} />
         )}
       </div>
     </div>
