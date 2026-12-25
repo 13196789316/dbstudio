@@ -507,14 +507,19 @@ export function planAlterDefinition(sql: string, d: Dialect, ref: TableRef): Alt
   const trimmed = sql.trim();
 
   if (d === 'mssql') {
-    if (!/^CREATE\b/i.test(trimmed)) {
+    // 定义可能带前导注释（`/* 用法: exec p */ CREATE PROC ...`），
+    // 跳过注释与空白后再定位 CREATE，替换为 ALTER
+    const m = /^((?:\s|\/\*[\s\S]*?\*\/|--[^\n]*(?:\n|$))*)CREATE\b/i.exec(trimmed);
+    if (!m) {
       return {
         statements: [trimmed],
         label: '执行定义',
-        danger: '语句未以 CREATE 开头，无法自动转为 ALTER，请核对后再执行',
+        danger: '语句未以 CREATE 开头（跳过前导注释后），无法自动转为 ALTER，请核对后再执行',
       };
     }
-    return { statements: [trimmed.replace(/^CREATE\b/i, 'ALTER')], label: '更新对象定义' };
+    const lead = m[1];
+    const afterCreate = trimmed.slice(lead.length + 'CREATE'.length);
+    return { statements: [`${lead}ALTER${afterCreate}`], label: '更新对象定义' };
   }
 
   // MySQL：头部 120 字符内出现 VIEW / PROCEDURE / FUNCTION 判型

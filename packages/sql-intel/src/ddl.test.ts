@@ -259,3 +259,15 @@ test('planAlterDefinition：MySQL 函数识别', () => {
   const p = planAlterDefinition('CREATE FUNCTION `f1`(x INT) RETURNS INT BEGIN RETURN x; END', 'mysql', ref);
   assert.match(p.statements[0], /^DROP FUNCTION IF EXISTS /);
 });
+
+test('planAlterDefinition：前导注释的 CREATE 也能转 ALTER', () => {
+  const sql = '/* 用法: exec p1 */\nCREATE PROC [dbo].[p1] AS BEGIN SELECT 1 END';
+  const p = planAlterDefinition(sql, 'mssql', ref);
+  assert.equal(p.danger, undefined);
+  assert.match(p.statements[0], /^\/\* 用法: exec p1 \*\/\nALTER PROC/i);
+});
+
+test('planAlterDefinition：注释开头但无 CREATE 仍标危险', () => {
+  const p = planAlterDefinition('/* just a comment */\nSELECT 1', 'mssql', ref);
+  assert.ok(p.danger);
+});
