@@ -39,7 +39,7 @@ import { useTransfer } from '@/stores/transfer';
 import { useDdlDrawer } from '@/stores/ddlDrawer';
 import { TreeDragPayload, TREE_DRAG_MIME } from '@/lib/dragdrop';
 import { NewConnectionDialog } from './NewConnectionDialog';
-import { NewViewDialog } from './NewViewDialog';
+import { NewObjectDialog, type NewObjectKind } from './NewObjectDialog';
 
 type NodeKind = 'connection' | 'database' | 'category' | 'object';
 
@@ -84,8 +84,8 @@ export function ConnectionTree() {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<string | null>(null);
   const [showNew, setShowNew] = useState(false);
-  /** 新增视图的目标数据库节点 */
-  const [newViewNode, setNewViewNode] = useState<TreeNode | null>(null);
+  /** 新建视图/函数/存储过程的目标节点（数据库或分类节点） */
+  const [newObj, setNewObj] = useState<{ node: TreeNode; kind: NewObjectKind } | null>(null);
   const [editingConn, setEditingConn] = useState<ConnConfig | null>(null);
   const [nodeFilter, setNodeFilter] = useState('');
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
@@ -413,10 +413,16 @@ export function ConnectionTree() {
           <ContextMenuShortcut>⌘N</ContextMenuShortcut>
         </ContextMenuItem>
         <ContextMenuItem onSelect={() => openNewTableTab(node)}>
-          <Plus size={12} /> 新增表
+          <Plus size={12} /> 新建表
         </ContextMenuItem>
-        <ContextMenuItem onSelect={() => setNewViewNode(node)}>
-          <Eye size={12} /> 新增视图
+        <ContextMenuItem onSelect={() => setNewObj({ node, kind: 'view' })}>
+          <Eye size={12} /> 新建视图
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => setNewObj({ node, kind: 'function' })}>
+          <Braces size={12} /> 新建函数
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => setNewObj({ node, kind: 'procedure' })}>
+          <Cog size={12} /> 新建存储过程
         </ContextMenuItem>
         <ContextMenuItem onSelect={() => openErTab(node)}>
           <Share2 size={12} /> 生成 ER 图
@@ -437,6 +443,27 @@ export function ConnectionTree() {
 
     const menuForCategory = (
       <ContextMenuContent>
+        {/* 分类文件夹按类型提供对应的新建入口 */}
+        {node.payload?.kind === 'table' && (
+          <ContextMenuItem onSelect={() => openNewTableTab(node)}>
+            <Plus size={12} /> 新建表
+          </ContextMenuItem>
+        )}
+        {node.payload?.kind === 'view' && (
+          <ContextMenuItem onSelect={() => setNewObj({ node, kind: 'view' })}>
+            <Eye size={12} /> 新建视图
+          </ContextMenuItem>
+        )}
+        {node.payload?.kind === 'function' && (
+          <ContextMenuItem onSelect={() => setNewObj({ node, kind: 'function' })}>
+            <Braces size={12} /> 新建函数
+          </ContextMenuItem>
+        )}
+        {node.payload?.kind === 'procedure' && (
+          <ContextMenuItem onSelect={() => setNewObj({ node, kind: 'procedure' })}>
+            <Cog size={12} /> 新建存储过程
+          </ContextMenuItem>
+        )}
         <ContextMenuItem onSelect={() => refreshNode(node)}>
           <RefreshCw size={12} /> 刷新
         </ContextMenuItem>
@@ -524,9 +551,7 @@ export function ConnectionTree() {
     );
     setExpanded((s) => {
       const next = new Set(s);
-      next.delete(node.id);
-      // 子孙展开态一并剪掉：children 已清空，残留展开 id 会导致
-      // 「箭头朝下但内容为空、点击反而折叠」的卡死状态
+      // 只剪子孙展开态；节点自身保持展开（children 重载后新对象直接可见）
       for (const id of [...next]) {
         if (id.startsWith(`${node.id}/`)) next.delete(id);
       }
@@ -739,18 +764,22 @@ export function ConnectionTree() {
         }}
       />
 
-      <NewViewDialog
-        open={!!newViewNode}
-        onClose={() => setNewViewNode(null)}
-        connId={newViewNode?.connId ?? ''}
-        database={newViewNode?.payload?.schema ?? newViewNode?.label ?? ''}
+      <NewObjectDialog
+        open={!!newObj}
+        onClose={() => setNewObj(null)}
+        connId={newObj?.node.connId ?? ''}
+        database={newObj?.node.payload?.schema ?? newObj?.node.label ?? ''}
         dialect={
-          connections.find((c) => c.id === newViewNode?.connId)?.type === 'mysql'
+          connections.find((c) => c.id === newObj?.node.connId)?.type === 'mysql'
             ? 'mysql'
             : 'mssql'
         }
+        kind={newObj?.kind ?? 'view'}
         onCreated={() => {
-          if (newViewNode) refreshNode(newViewNode);
+          // 展开目标（分类/库）并刷新，让新建对象立即可见
+          if (!newObj) return;
+          setExpanded((s) => new Set(s).add(newObj.node.id));
+          refreshNode(newObj.node);
         }}
       />
 
