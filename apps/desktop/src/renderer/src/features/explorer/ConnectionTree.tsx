@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -280,6 +280,78 @@ export function ConnectionTree() {
     if (!isOpen && node.children === undefined) void loadChildren(node);
     if (!isOpen && node.loadState === 'error') void loadChildren(node);
   };
+
+  /** 子级过滤（与渲染一致）：连接/分类不过滤，库与对象按关键字 */
+  const filterChild = useCallback((c: TreeNode) => {
+    const kw = nodeFilter.trim().toLowerCase();
+    if (!kw || c.kind === 'connection' || c.kind === 'category') return true;
+    return c.label.toLowerCase().includes(kw);
+  }, [nodeFilter]);
+
+  /* ---------------- 键盘导航 ----------------
+   * ↑↓ 切换选中；→ 展开文件夹（已展开则进首子级）；← 收起文件夹（已收起则回父级） */
+  const visibleNodes = useMemo(() => {
+    const list: TreeNode[] = [];
+    const parentOf = new Map<string, TreeNode>();
+    const walk = (nodes: TreeNode[], parent?: TreeNode) => {
+      for (const n of nodes) {
+        if (parent) parentOf.set(n.id, parent);
+        list.push(n);
+        if (expanded.has(n.id) && n.children) walk(n.children.filter(filterChild), n);
+      }
+    };
+    walk(roots);
+    return { list, parentOf };
+  }, [roots, expanded, filterChild]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+      const t = e.target as HTMLElement | null;
+      // 输入区 / SQL 编辑器 / 弹窗内不劫持方向键
+      if (t && typeof t.closest === 'function' && t.closest('input, textarea, select, [contenteditable="true"], .cm-editor')) return;
+      if (document.querySelector('.fixed.inset-0.z-50')) return;
+      const { list, parentOf } = visibleNodes;
+      if (list.length === 0) return;
+      const idx = selected ? list.findIndex((n) => n.id === selected) : -1;
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (idx < 0) {
+          setSelected(list[e.key === 'ArrowDown' ? 0 : list.length - 1].id);
+        } else {
+          const next = e.key === 'ArrowDown' ? Math.min(idx + 1, list.length - 1) : Math.max(idx - 1, 0);
+          setSelected(list[next].id);
+        }
+        return;
+      }
+      if (idx < 0) return;
+      const node = list[idx];
+      if (e.key === 'ArrowRight') {
+        if (node.kind === 'object') return;
+        e.preventDefault();
+        if (!expanded.has(node.id)) toggle(node);
+        else {
+          const kids = node.children?.filter(filterChild);
+          if (kids && kids.length > 0) setSelected(kids[0].id);
+        }
+      } else {
+        // ArrowLeft
+        if (node.kind !== 'object' && expanded.has(node.id)) {
+          e.preventDefault();
+          toggle(node);
+        } else {
+          const p = parentOf.get(node.id);
+          if (p) {
+            e.preventDefault();
+            setSelected(p.id);
+          }
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [visibleNodes, selected, filterChild]);
 
   const removeConn = async (id: string) => {
     try {
@@ -630,13 +702,8 @@ export function ConnectionTree() {
             }}
             onClick={() => {
               setSelected(node.id);
-              // 文件夹（连接/库/分类）：左键仅收起，展开走右键；
-              // 对象（表/视图/函数/过程）：仅选中，双击打开
-              if (canExpand && expanded.has(node.id)) toggle(node);
-            }}
-            onContextMenu={() => {
-              // 右键：收起的文件夹先展开（菜单照常弹出）
-              if (canExpand && !expanded.has(node.id)) toggle(node);
+              // 鼠标左键：展开/收起（切换）
+              if (canExpand) toggle(node);
             }}
             onDoubleClick={() => {
               if (node.kind === 'object' && node.payload?.tableRef) {
@@ -699,12 +766,7 @@ export function ConnectionTree() {
             )}
 
             {node.children
-              ?.filter((c) => {
-                // 过滤已加载的库与对象节点（表/视图/函数）；连接与分类节点不受影响
-                const kw = nodeFilter.trim().toLowerCase();
-                if (!kw || c.kind === 'connection' || c.kind === 'category') return true;
-                return c.label.toLowerCase().includes(kw);
-              })
+              ?.filter(filterChild)
               .map((c) => renderNode(c, depth + 1))}
           </div>
         </div>
