@@ -11,6 +11,7 @@ import {
   Server,
   Table2,
   Trash2,
+  Unplug,
   Eye,
   Braces,
   Cog,
@@ -380,6 +381,16 @@ export function ConnectionTree() {
     return () => window.removeEventListener('keydown', onKey);
   }, [visibleNodes, selected, matchSubtree, treeHover]);
 
+  /** 关闭连接：释放 DbHost 侧连接池（服务端连接数下降），配置保留，下次操作自动重连 */
+  const closeConn = async (id: string) => {
+    try {
+      await rpc('conn.close', { id });
+      flash({ kind: 'ok', text: '连接已关闭，数据库连接已释放（下次操作自动重连）' });
+    } catch (e) {
+      flash({ kind: 'err', text: errorMessage(e) });
+    }
+  };
+
   const removeConn = async (id: string) => {
     try {
       await rpc('conn.remove', { id });
@@ -549,6 +560,9 @@ export function ConnectionTree() {
           <Copy size={12} /> 复制连接名
         </ContextMenuItem>
         <ContextMenuSeparator />
+        <ContextMenuItem onSelect={() => node.connId && void closeConn(node.connId)}>
+          <Unplug size={12} /> 关闭连接
+        </ContextMenuItem>
         <ContextMenuItem danger onSelect={() => node.connId && void removeConn(node.connId)}>
           <Trash2 size={12} /> 删除连接
         </ContextMenuItem>

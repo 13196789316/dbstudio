@@ -82,6 +82,8 @@ export interface RpcContract {
   'conn.list': { params: undefined; result: ConnConfig[] };
   'conn.save': { params: ConnConfig & { password?: string }; result: ConnConfig };
   'conn.remove': { params: { id: string }; result: undefined };
+  /** 关闭连接池（释放服务端连接数；保留配置，下次操作自动重连） */
+  'conn.close': { params: { id: string }; result: undefined };
   'conn.test': { params: ConnConfig & { password?: string }; result: ServerInfo };
 
   /* 连接配置导入/导出
@@ -285,6 +287,7 @@ export const RpcParamSchemas: { [M in RpcMethod]?: z.ZodTypeAny } = {
   'sys.echo': z.object({ text: z.string() }),
   'conn.save': ConnConfigSchema.extend({ password: z.string().optional() }),
   'conn.remove': z.object({ id: z.string().min(1) }),
+  'conn.close': z.object({ id: z.string().min(1) }),
   'conn.test': ConnConfigSchema.extend({ password: z.string().optional() }),
   'conn.export': z.object({
     path: z.string().min(1),
@@ -439,6 +442,7 @@ export const RpcParamSchemas: { [M in RpcMethod]?: z.ZodTypeAny } = {
 const DBHOST_METHODS: ReadonlySet<string> = new Set([
   'sys.echo',
   'conn.test',
+  'conn.close',
   'meta.databases',
   'meta.objects',
   'meta.tableDetail',

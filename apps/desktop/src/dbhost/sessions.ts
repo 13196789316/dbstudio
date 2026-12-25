@@ -135,6 +135,14 @@ class SessionRegistry {
     this.pools.get(connId)?.discard(conn);
   }
 
+  /** 关闭单个连接的池（释放服务端连接；下次操作自动按最新配置重建） */
+  async close(connId: string): Promise<void> {
+    const p = this.pools.get(connId);
+    if (!p) return;
+    this.pools.delete(connId);
+    await p.closeAll();
+  }
+
   async closeAll(): Promise<void> {
     for (const p of this.pools.values()) await p.closeAll();
     this.pools.clear();

@@ -107,8 +107,12 @@ export function setupIpc(deps: RouterDeps): IpcApi {
       return store.saveConnection(config, secretEnc);
     },
 
-    'conn.remove': (params) => {
+    'conn.remove': async (params) => {
       const { id } = params as { id: string };
+      // 删配置前先释放 DbHost 侧连接池，否则池会挂到进程退出才释放
+      await dbhost
+        .invoke({ id: randomUUID(), method: 'conn.close', params: { id } })
+        .catch(() => undefined);
       store.removeConnection(id);
       return undefined;
     },
@@ -279,6 +283,7 @@ export function setupIpc(deps: RouterDeps): IpcApi {
         const noConnMethods = new Set([
           'sys.echo',
           'conn.test',
+          'conn.close',
           'db.cancel',
           'export.cancel',
           'transfer.cancel',

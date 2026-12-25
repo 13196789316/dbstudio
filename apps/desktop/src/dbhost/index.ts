@@ -153,6 +153,11 @@ async function dispatch(
         from: 'dbhost',
       };
 
+    case 'conn.close': {
+      await sessions.close(String(p['id'] ?? p['connId'] ?? ''));
+      return undefined;
+    }
+
     case 'conn.test': {
       // conn.test 的参数本身就是连接配置
       const cfg = (p as unknown as import('@dbstudio/shared').ConnConfigWithSecret) ?? connConfig;
