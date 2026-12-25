@@ -7,6 +7,7 @@ const sharedAlias = {
   '@dbstudio/driver-core': resolve(__dirname, '../../packages/driver-core/src'),
   '@dbstudio/driver-mssql': resolve(__dirname, '../../packages/drivers/mssql/src'),
   '@dbstudio/driver-mysql': resolve(__dirname, '../../packages/drivers/mysql/src'),
+  '@dbstudio/driver-pg': resolve(__dirname, '../../packages/drivers/pg/src'),
   '@dbstudio/sql-intel': resolve(__dirname, '../../packages/sql-intel/src'),
   '@dbstudio/ui-kit': resolve(__dirname, '../../packages/ui-kit/src'),
 };

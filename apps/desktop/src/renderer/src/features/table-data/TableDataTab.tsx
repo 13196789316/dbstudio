@@ -29,7 +29,7 @@ import type { FilterCondition } from '@dbstudio/sql-intel';
 interface Props {
   connId: string;
   table: TableRef;
-  dialect: 'mssql' | 'mysql';
+  dialect: 'mssql' | 'mysql' | 'pg';
 }
 
 type RowKey = string;

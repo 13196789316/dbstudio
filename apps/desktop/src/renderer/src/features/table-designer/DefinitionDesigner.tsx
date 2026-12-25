@@ -15,7 +15,7 @@ interface Props {
   connId: string;
   table: TableRef;
   objectKind: 'view' | 'function' | 'procedure';
-  dialect: 'mssql' | 'mysql';
+  dialect: 'mssql' | 'mysql' | 'pg';
 }
 
 const KIND_LABEL: Record<Props['objectKind'], string> = {

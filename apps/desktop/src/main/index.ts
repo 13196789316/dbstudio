@@ -181,7 +181,7 @@ app.whenReady().then(() => {
       const { readFile, unlink } = await import('fs/promises');
       const targets = JSON.parse(await readFile(e2eFile, 'utf8')) as {
         name: string;
-        type: 'mssql' | 'mysql';
+        type: 'mssql' | 'mysql' | 'pg';
         host: string;
         port: number;
         user: string;

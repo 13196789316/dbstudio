@@ -46,8 +46,8 @@ export async function runTransfer(o: TransferOptions): Promise<TransferReport[]>
   const { source, target, sourceDb, targetDb, emit, streamId, signal } = o;
   const reports: TransferReport[] = [];
   let totalRows = 0;
-  const tDialect: 'mssql' | 'mysql' = target.type === 'mssql' ? 'mssql' : 'mysql';
-  const sDialect: 'mssql' | 'mysql' = source.type === 'mssql' ? 'mssql' : 'mysql';
+  const tDialect: 'mssql' | 'mysql' | 'pg' = target.type === 'mssql' ? 'mssql' : target.type === 'pg' ? 'pg' : 'mysql';
+  const sDialect: 'mssql' | 'mysql' | 'pg' = source.type === 'mssql' ? 'mssql' : source.type === 'pg' ? 'pg' : 'mysql';
 
   // 目标端已有表（一次查询）
   const targetObjects = await target.listObjects(targetDb, { kind: 'table' });
@@ -200,10 +200,14 @@ export async function runTransfer(o: TransferOptions): Promise<TransferReport[]>
   return reports;
 }
 
-function qualifyRef(type: "mssql" | "mysql", t: TableTarget): string {
+function qualifyRef(type: "mssql" | "mysql" | "pg", t: TableTarget): string {
   if (type === 'mssql') {
     const esc = (n: string) => `[${n.replace(/]/g, ']]')}]`;
     return `${esc(t.database)}.${esc(t.schema ?? 'dbo')}.${esc(t.table)}`;
+  }
+  if (type === 'pg') {
+    const esc = (n: string) => `"${n.replace(/"/g, '""')}"`;
+    return `${esc(t.schema ?? 'public')}.${esc(t.table)}`;
   }
   const esc = (n: string) => `\`${n.replace(/`/g, '``')}\``;
   return `${esc(t.database)}.${esc(t.table)}`;

@@ -153,7 +153,7 @@ export interface RpcContract {
     params: { connId: string; sql: string; database?: string };
     result: {
       nodes: import('./resultset.ts').PlanNode[];
-      dialect: 'mssql' | 'mysql';
+      dialect: 'mssql' | 'mysql' | 'pg';
       durationMs: number;
     };
   };
@@ -241,7 +241,7 @@ export interface RpcContract {
   /* 表设计器 */
   'table.getDef': {
     params: { connId: string; table: { database: string; schema?: string; table: string } };
-    result: { def: Record<string, unknown>; dialect: 'mssql' | 'mysql' };
+    result: { def: Record<string, unknown>; dialect: 'mssql' | 'mysql' | 'pg' };
   };
   'table.applyDdl': {
     params: {

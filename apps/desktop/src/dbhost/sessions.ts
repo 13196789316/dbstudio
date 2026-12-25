@@ -8,6 +8,7 @@
 import { DriverRegistry, type Connection, type DriverContext } from '@dbstudio/driver-core';
 import { mssqlDriver } from '@dbstudio/driver-mssql';
 import { mysqlDriver, mariadbDriver } from '@dbstudio/driver-mysql';
+import { pgDriver } from '@dbstudio/driver-pg';
 import type { AppError, ConnConfigWithSecret, ServerInfo } from '@dbstudio/shared';
 import { toAppError } from '@dbstudio/shared';
 
@@ -15,6 +16,7 @@ export const registry = new DriverRegistry();
 registry.register(mssqlDriver);
 registry.register(mysqlDriver);
 registry.register(mariadbDriver);
+registry.register(pgDriver);
 
 export function makeCtx(onInfo?: (info: ServerInfo) => void): DriverContext {
   return {

@@ -19,6 +19,7 @@ import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 import {
   sql,
   MySQL,
+  PostgreSQL,
   StandardSQL,
   type SQLDialect,
 } from '@codemirror/lang-sql';
@@ -35,7 +36,7 @@ export interface EditorCatalog {
 export interface SqlEditorProps {
   value: string;
   onChange: (v: string) => void;
-  dialect: 'mysql' | 'mssql';
+  dialect: 'mysql' | 'mssql' | 'pg';
   catalog?: EditorCatalog;
   /** ⌘⏎：执行选中或当前语句 */
   onExecute?: (text: string, kind: 'selection' | 'statement' | 'all') => void;
@@ -296,8 +297,9 @@ export const SqlEditor = forwardRef<SqlEditorHandle, SqlEditorProps>(function Sq
   );
 });
 
-function makeLang(dialect: 'mysql' | 'mssql', catalog?: EditorCatalog) {
-  const d: SQLDialect = dialect === 'mysql' ? MySQL : StandardSQL;
+function makeLang(dialect: 'mysql' | 'mssql' | 'pg', catalog?: EditorCatalog) {
+  const d: SQLDialect =
+    dialect === 'mysql' ? MySQL : dialect === 'pg' ? PostgreSQL : StandardSQL;
   return sql({
     dialect: d,
     schema: catalog?.tables,

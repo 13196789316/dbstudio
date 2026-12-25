@@ -6,7 +6,7 @@
  * 不完整的条件（缺字段/缺值）自动跳过。
  */
 import type { Dialect } from './changes.ts';
-import { qMssqlName, qMysqlName, sqlLiteral, mysqlLiteral } from './quote.ts';
+import { qMssqlName, qMysqlName, qPgName, sqlLiteral, mysqlLiteral, pgLiteral } from './quote.ts';
 
 export type FilterOp =
   | '='
@@ -50,7 +50,7 @@ export const FILTER_OPS: { key: FilterOp; label: string; needsValue: 0 | 1 | 2 |
 ];
 
 function q(d: Dialect, n: string): string {
-  return d === 'mssql' ? qMssqlName(n) : qMysqlName(n);
+  return d === 'mssql' ? qMssqlName(n) : d === 'pg' ? qPgName(n) : qMysqlName(n);
 }
 
 function isNumeric(s: string): boolean {
@@ -63,7 +63,7 @@ export function valueLiteral(d: Dialect, raw: string): string {
   if (s === '') return 'NULL';
   if (isNumeric(s)) return s;
   if (/^(null|true|false)$/i.test(s)) return s.toUpperCase();
-  return d === 'mssql' ? sqlLiteral(s) : mysqlLiteral(s);
+  return d === 'mssql' ? sqlLiteral(s) : d === 'pg' ? pgLiteral(s) : mysqlLiteral(s);
 }
 
 /** 单条条件 → SQL 片段；不完整或未启用返回 '' */

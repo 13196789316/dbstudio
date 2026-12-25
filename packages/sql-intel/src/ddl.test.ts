@@ -271,3 +271,14 @@ test('planAlterDefinition：注释开头但无 CREATE 仍标危险', () => {
   const p = planAlterDefinition('/* just a comment */\nSELECT 1', 'mssql', ref);
   assert.ok(p.danger);
 });
+
+test('planAlterDefinition：PG CREATE → CREATE OR REPLACE', () => {
+  const p = planAlterDefinition('CREATE VIEW public.v1 AS SELECT 1', 'pg', ref);
+  assert.match(p.statements[0], /^CREATE OR REPLACE VIEW/);
+});
+
+test('planAlterDefinition：PG 已带 OR REPLACE 不叠加', () => {
+  const p = planAlterDefinition('CREATE OR REPLACE FUNCTION public.f1() RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql', 'pg', ref);
+  assert.match(p.statements[0], /^CREATE OR REPLACE FUNCTION/);
+  assert.equal(p.danger, undefined);
+});

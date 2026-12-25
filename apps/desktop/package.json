@@ -23,6 +23,7 @@
     "@dbstudio/driver-core": "workspace:*",
     "@dbstudio/driver-mssql": "workspace:*",
     "@dbstudio/driver-mysql": "workspace:*",
+    "@dbstudio/driver-pg": "workspace:*",
     "@dbstudio/shared": "workspace:*",
     "@dbstudio/sql-intel": "workspace:*",
     "@dbstudio/ui-kit": "workspace:*",

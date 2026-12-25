@@ -16,7 +16,7 @@ interface Props {
   onClose: () => void;
   connId: string;
   database: string;
-  dialect: 'mssql' | 'mysql';
+  dialect: 'mssql' | 'mysql' | 'pg';
   kind: NewObjectKind;
   /** 创建成功后刷新对应的数据库/分类节点 */
   onCreated: () => void;
@@ -31,7 +31,7 @@ const KIND_META: Record<
   procedure: { label: '存储过程', namePlaceholder: '如 p_report（不能含空格）' },
 };
 
-function quoteIdent(dialect: 'mssql' | 'mysql', name: string): string {
+function quoteIdent(dialect: 'mssql' | 'mysql' | 'pg', name: string): string {
   return dialect === 'mssql'
     ? `[${name.replace(/]/g, ']]')}]`
     : `\`${name.replace(/`/g, '``')}\``;
@@ -39,7 +39,7 @@ function quoteIdent(dialect: 'mssql' | 'mysql', name: string): string {
 
 /** 生成建对象模板（MSSQL 不允许库名前缀，用连接当前库） */
 function buildStatement(
-  dialect: 'mssql' | 'mysql',
+  dialect: 'mssql' | 'mysql' | 'pg',
   kind: NewObjectKind,
   database: string,
   name: string

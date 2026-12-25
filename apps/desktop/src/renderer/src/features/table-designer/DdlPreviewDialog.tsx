@@ -17,7 +17,7 @@ interface Props {
   before: TableDef;
   after: TableDef;
   isNew?: boolean;
-  dialect?: 'mssql' | 'mysql';
+  dialect?: 'mssql' | 'mysql' | 'pg';
   onApplied: (message: string) => void;
   onError: (message: string) => void;
 }

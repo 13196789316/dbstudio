@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const DbTypeSchema = z.enum(['mysql', 'mariadb', 'mssql']);
+export const DbTypeSchema = z.enum(['mysql', 'mariadb', 'mssql', 'pg']);
 export type DbType = z.infer<typeof DbTypeSchema>;
 
 export const SslConfigSchema = z.object({
@@ -146,6 +146,8 @@ export function defaultPort(type: DbType): number {
     case 'mysql':
     case 'mariadb':
       return 3306;
+    case 'pg':
+      return 5432;
   }
 }
 
@@ -157,5 +159,7 @@ export function displayDbType(type: DbType): string {
       return 'MySQL';
     case 'mariadb':
       return 'MariaDB';
+    case 'pg':
+      return 'PostgreSQL';
   }
 }

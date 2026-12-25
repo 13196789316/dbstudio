@@ -14,7 +14,7 @@ import {
 
 interface Props {
   columns: { name: string; rawType?: string }[];
-  dialect: 'mssql' | 'mysql';
+  dialect: 'mssql' | 'mysql' | 'pg';
   conds: FilterCondition[];
   extra: string;
   onChange: (conds: FilterCondition[], extra: string) => void;

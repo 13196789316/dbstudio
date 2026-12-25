@@ -7,7 +7,7 @@ import type { PlanNode } from '@dbstudio/shared';
 
 interface Props {
   nodes: PlanNode[];
-  dialect: 'mssql' | 'mysql';
+  dialect: 'mssql' | 'mysql' | 'pg';
   durationMs?: number;
 }
 

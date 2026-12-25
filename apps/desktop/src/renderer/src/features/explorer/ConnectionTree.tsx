@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -99,6 +99,9 @@ export function ConnectionTree() {
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<string | null>(null);
+  /** 鼠标是否悬停在树面板上（方向键导航作用域） */
+  const [treeHover, setTreeHover] = useState(false);
+  const treeRef = useRef<HTMLDivElement>(null);
   const [showNew, setShowNew] = useState(false);
   /** 新建视图/函数/存储过程的目标节点（数据库或分类节点） */
   const [newObj, setNewObj] = useState<{ node: TreeNode; kind: NewObjectKind } | null>(null);
@@ -306,11 +309,15 @@ export function ConnectionTree() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+      if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter'].includes(e.key)) return;
       const t = e.target as HTMLElement | null;
-      // 输入区 / SQL 编辑器 / 弹窗内不劫持方向键
+      // 输入区 / SQL 编辑器 / 弹窗内不劫持
       if (t && typeof t.closest === 'function' && t.closest('input, textarea, select, [contenteditable="true"], .cm-editor')) return;
       if (document.querySelector('.fixed.inset-0.z-50')) return;
+      // 作用域：鼠标悬停在树面板上，或焦点落在树行内
+      const inTree =
+        treeHover || (t && typeof t.closest === 'function' && !!t.closest('.tree-row'));
+      if (!inTree) return;
       const { list, parentOf } = visibleNodes;
       if (list.length === 0) return;
       const idx = selected ? list.findIndex((n) => n.id === selected) : -1;
@@ -327,6 +334,13 @@ export function ConnectionTree() {
       }
       if (idx < 0) return;
       const node = list[idx];
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        // 对象：表/视图开数据，函数/过程开设计；文件夹：切换展开/收起
+        if (node.kind === 'object') openObject(node);
+        else toggle(node);
+        return;
+      }
       if (e.key === 'ArrowRight') {
         if (node.kind === 'object') return;
         e.preventDefault();
@@ -351,7 +365,7 @@ export function ConnectionTree() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [visibleNodes, selected, filterChild]);
+  }, [visibleNodes, selected, filterChild, treeHover]);
 
   const removeConn = async (id: string) => {
     try {
@@ -390,6 +404,24 @@ export function ConnectionTree() {
       table: ref,
       objectKind,
     });
+  };
+
+  /** 打开对象：表/视图 → 数据页；函数/存储过程 → 设计（Tab 同 id 去重，已打开则激活） */
+  const openObject = (node: TreeNode) => {
+    const kind =
+      (node.payload?.kind as string | undefined) ??
+      (node.id.includes('/cat/function')
+        ? 'function'
+        : node.id.includes('/cat/procedure')
+          ? 'procedure'
+          : node.id.includes('/cat/view')
+            ? 'view'
+            : 'table');
+    if (kind === 'function' || kind === 'procedure') {
+      openDesignerTab(node);
+    } else if (node.payload?.tableRef) {
+      openTableTab(node);
+    }
   };
 
   /** 新增表（列设计器 Tab） */
@@ -580,9 +612,13 @@ export function ConnectionTree() {
           <Table2 size={12} /> 打开数据
           <ContextMenuShortcut>双击</ContextMenuShortcut>
         </ContextMenuItem>
-        <ContextMenuItem onSelect={() => openDesignerTab(node)}>
-          <Pencil size={12} /> {designTitle(node.payload?.kind)}
-        </ContextMenuItem>
+        {/* PG 表设计器二期：先隐藏「设计表」，改用 SQL 窗口修改 */}
+        {(node.payload?.kind !== 'table' ||
+          conns.find((c) => c.id === node.connId)?.type !== 'pg') && (
+          <ContextMenuItem onSelect={() => openDesignerTab(node)}>
+            <Pencil size={12} /> {designTitle(node.payload?.kind)}
+          </ContextMenuItem>
+        )}
         <ContextMenuItem
           onSelect={() => {
             const ref = node.payload?.tableRef;
@@ -608,7 +644,8 @@ export function ConnectionTree() {
         <ContextMenuItem
           onSelect={() => {
             if (!ref) return;
-            const dialect = conns.find((c) => c.id === node.connId)?.type === 'mssql' ? 'mssql' : 'mysql';
+            const t = conns.find((c) => c.id === node.connId)?.type;
+            const dialect = t === 'mssql' ? 'mssql' : t === 'pg' ? 'pg' : 'mysql';
             copyText(`SELECT * FROM ${qualify(dialect, ref)};`);
           }}
         >
@@ -706,9 +743,8 @@ export function ConnectionTree() {
               if (canExpand) toggle(node);
             }}
             onDoubleClick={() => {
-              if (node.kind === 'object' && node.payload?.tableRef) {
-                openTableTab(node);
-              }
+              // 表/视图 → 数据页；函数/过程 → 设计（与回车一致）
+              if (node.kind === 'object') openObject(node);
             }}
           >
           {node.loadState === 'loading' ? (
@@ -813,7 +849,12 @@ export function ConnectionTree() {
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto py-1">
+      <div
+        ref={treeRef}
+        className="min-h-0 flex-1 overflow-y-auto py-1"
+        onMouseEnter={() => setTreeHover(true)}
+        onMouseLeave={() => setTreeHover(false)}
+      >
         {stale && (
           <button
             className="mx-2 mb-1 flex w-[calc(100%-16px)] items-center gap-1.5 rounded border border-warning/40 bg-warning/10 px-2 py-1.5 text-2xs text-warning hover:bg-warning/15"

@@ -6,7 +6,7 @@ import { defaultPort, displayDbType } from '@dbstudio/shared';
 import { rpc, errorMessage } from '@/lib/rpc';
 import { ModalShell } from '@/components/ModalShell';
 
-const DB_TYPES: DbType[] = ['mssql', 'mysql', 'mariadb'];
+const DB_TYPES: DbType[] = ['mssql', 'mysql', 'mariadb', 'pg'];
 
 interface Props {
   open: boolean;

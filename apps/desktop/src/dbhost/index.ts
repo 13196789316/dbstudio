@@ -298,7 +298,7 @@ async function dispatch(
       const ref = p['table'] as { database: string; schema?: string; table: string };
       const page = Number(p['page']);
       const pageSize = Number(p['pageSize']);
-      const dialect = c.type === 'mssql' ? 'mssql' : 'mysql';
+      const dialect = c.type === 'mssql' ? 'mssql' : c.type === 'pg' ? 'pg' : 'mysql';
 
       // 表结构（拿列类型做精度规避 + PK）
       const detail = await c.describeTable(ref.database, ref.schema ? `${ref.schema}.${ref.table}` : ref.table);
@@ -348,7 +348,7 @@ async function dispatch(
       const c = await requireSession(connConfig);
       assertWritable(connConfig); // H1：写操作整类拦截
       const ref = p['table'] as { database: string; schema?: string; table: string };
-      const dialect = c.type === 'mssql' ? 'mssql' : 'mysql';
+      const dialect = c.type === 'mssql' ? 'mssql' : c.type === 'pg' ? 'pg' : 'mysql';
       const changes = (p['changes'] ?? []) as RowChange[];
       const stmts = buildChangeSql(dialect, ref, changes);
 
@@ -387,14 +387,14 @@ async function dispatch(
         primaryKey: detail.columns.filter((col) => col.isPrimaryKey).map((col) => col.name),
         comment: detail.comment,
       };
-      return { def: def as unknown as Record<string, unknown>, dialect: c.type === 'mssql' ? 'mssql' : 'mysql' };
+      return { def: def as unknown as Record<string, unknown>, dialect: c.type === 'mssql' ? 'mssql' : c.type === 'pg' ? 'pg' : 'mysql' };
     }
 
     case 'table.applyDdl': {
       const c = await requireSession(connConfig);
       assertWritable(connConfig); // H1
       const ref = p['table'] as { database: string; schema?: string; table: string };
-      const dialect = c.type === 'mssql' ? 'mssql' : 'mysql';
+      const dialect = c.type === 'mssql' ? 'mssql' : c.type === 'pg' ? 'pg' : 'mysql';
       const before = p['before'] as unknown as TableDef;
       const after = p['after'] as unknown as TableDef;
       const ops = diffTable(before, after);
@@ -412,7 +412,7 @@ async function dispatch(
       const c = await requireSession(connConfig);
       assertWritable(connConfig); // H1
       const ref = p['table'] as { database: string; schema?: string; table: string };
-      const dialect = c.type === 'mssql' ? 'mssql' : 'mysql';
+      const dialect = c.type === 'mssql' ? 'mssql' : c.type === 'pg' ? 'pg' : 'mysql';
       const def = p['def'] as unknown as TableDef;
       const stmts = generateCreateTable(def, dialect, ref);
 

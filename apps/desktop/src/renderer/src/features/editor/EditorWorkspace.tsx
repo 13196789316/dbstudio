@@ -47,7 +47,7 @@ export function EditorWorkspace() {
 
   const { result, meta, batches, rowCount, run, cancel, setActiveSet } = useQueryResult();
   const editorRef = useRef<SqlEditorHandle>(null);
-  const [plan, setPlan] = useState<{ nodes: PlanNode[]; dialect: 'mssql' | 'mysql'; durationMs: number } | null>(null);
+  const [plan, setPlan] = useState<{ nodes: PlanNode[]; dialect: 'mssql' | 'mysql' | 'pg'; durationMs: number } | null>(null);
   const [explaining, setExplaining] = useState(false);
   const [resultTab, setResultTab] = useState<ResultTab>('message');
   const [messages, setMessages] = useState<{ kind: 'info' | 'ok' | 'err'; text: string }[]>([]);
@@ -68,7 +68,8 @@ export function EditorWorkspace() {
     () => connections.find((c) => c.id === active?.connId),
     [connections, active?.connId]
   );
-  const dialect: 'mysql' | 'mssql' = conn?.type === 'mssql' ? 'mssql' : 'mysql';
+  const dialect: 'mysql' | 'mssql' | 'pg' =
+    conn?.type === 'mssql' ? 'mssql' : conn?.type === 'pg' ? 'pg' : 'mysql';
   const setTabDatabase = useWorkspace((s) => s.setTabDatabase);
   const setTabConn = useWorkspace((s) => s.setTabConn);
   const [dbList, setDbList] = useState<string[]>([]);
@@ -225,7 +226,7 @@ export function EditorWorkspace() {
       }
 
       const targetConn = connections.find((c) => c.id === payload.connId);
-      const dialect = targetConn?.type === 'mssql' ? 'mssql' : 'mysql';
+      const dialect = targetConn?.type === 'mssql' ? 'mssql' : targetConn?.type === 'pg' ? 'pg' : 'mysql';
       st.openTab({
         title: `查询 ${st.tabs.length + 1}`,
         kind: 'query',

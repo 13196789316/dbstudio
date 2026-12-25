@@ -7,7 +7,7 @@
  */
 import type { ColumnInfo } from '@dbstudio/shared';
 
-export type Dialect = 'mssql' | 'mysql';
+export type Dialect = 'mssql' | 'mysql' | 'pg';
 
 export interface TableRef {
   database: string;
@@ -22,12 +22,22 @@ function qMssql(name: string): string {
 function qMysql(name: string): string {
   return `\`${name.replace(/`/g, '``')}\``;
 }
-const q = (d: Dialect, name: string) => (d === 'mssql' ? qMssql(name) : qMysql(name));
+function qPg(name: string): string {
+  return `"${name.replace(/"/g, '""')}"`;
+}
+const q = (d: Dialect, name: string) =>
+  d === 'mssql' ? qMssql(name) : d === 'pg' ? qPg(name) : qMysql(name);
 
-/** 三部分名：MSSQL [db].[schema].[table]；MySQL `db`.`table` */
+/**
+ * 限定表名：MSSQL [db].[schema].[table]；MySQL `db`.`table`；
+ * PG 连接绑定单库，用两段名 "schema"."table"（默认 public）
+ */
 export function qualify(d: Dialect, t: TableRef): string {
   if (d === 'mssql') {
     return `${qMssql(t.database)}.${qMssql(t.schema ?? 'dbo')}.${qMssql(t.table)}`;
+  }
+  if (d === 'pg') {
+    return `${qPg(t.schema ?? 'public')}.${qPg(t.table)}`;
   }
   return `${qMysql(t.database)}.${qMysql(t.table)}`;
 }
@@ -38,9 +48,9 @@ function selectExpr(d: Dialect, c: ColumnInfo): string {
   const isRiskyDecimal =
     (c.dataType === 'decimal' || c.dataType === 'numeric') && (c.precision ?? 0) > 15;
   if (!isRiskyDecimal) return name;
-  return d === 'mssql'
-    ? `CONVERT(nvarchar(100), ${name}) AS ${name}`
-    : `CAST(${name} AS char(100)) AS ${name}`;
+  if (d === 'mssql') return `CONVERT(nvarchar(100), ${name}) AS ${name}`;
+  if (d === 'pg') return name; // node-postgres 的 numeric 已按字符串返回，无精度风险
+  return `CAST(${name} AS char(100)) AS ${name}`;
 }
 
 /** 排序条件（表浏览 / 结果网格列头快捷排序共用） */
@@ -105,6 +115,15 @@ function lit(v: unknown): string {
   return `N'${s.replace(/'/g, "''")}'`;
 }
 
+/** PG 字面量（无 N 前缀；standard_conforming_strings=on 时 '' 转义即可） */
+function litPg(v: unknown): string {
+  if (v === null || v === undefined) return 'NULL';
+  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : 'NULL';
+  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+  const s = String(v);
+  return `'${s.replace(/'/g, "''")}'`;
+}
+
 function litMysql(v: unknown): string {
   if (v === null || v === undefined) return 'NULL';
   if (typeof v === 'number') return Number.isFinite(v) ? String(v) : 'NULL';
@@ -121,7 +140,7 @@ export function buildChangeSql(
   t: TableRef,
   changes: RowChange[]
 ): ChangeStatement[] {
-  const l = d === 'mssql' ? lit : litMysql;
+  const l = d === 'mssql' ? lit : d === 'pg' ? litPg : litMysql;
   const target = qualify(d, t);
   const out: ChangeStatement[] = [];
 
@@ -174,6 +193,9 @@ export function wrapTransaction(d: Dialect, statements: string[]): string {
       ...statements,
       'COMMIT TRANSACTION;',
     ].join('\n');
+  }
+  if (d === 'pg') {
+    return ['BEGIN;', ...statements, 'COMMIT;'].join('\n');
   }
   return ['START TRANSACTION;', ...statements, 'COMMIT;'].join('\n');
 }

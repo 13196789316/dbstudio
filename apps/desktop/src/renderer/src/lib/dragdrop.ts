@@ -24,15 +24,26 @@ export function readTreeDragPayload(dt: DataTransfer): TreeDragPayload | null {
   }
 }
 
-/** 默认查询 SQL：按方言生成（MSSQL 用 TOP，MySQL 用 LIMIT） */
-export function defaultSelectSql(payload: TreeDragPayload, dialect: 'mssql' | 'mysql'): string {
+/** 默认查询 SQL：按方言生成（MSSQL 用 TOP，MySQL/PG 用 LIMIT） */
+export function defaultSelectSql(payload: TreeDragPayload, dialect: 'mssql' | 'mysql' | 'pg'): string {
+  const qMssql = (s: string) => `[${s.replace(/]/g, ']]')}]`;
+  const qMysql = (s: string) => `\`${s.replace(/`/g, '``')}\``;
+  const qPg = (s: string) => `"${s.replace(/"/g, '""')}"`;
   // 非默认 schema 时带上限定，避免解析不到
-  const target =
-    dialect === 'mssql' && payload.schema && payload.schema.toLowerCase() !== 'dbo'
-      ? `[${payload.schema.replace(/]/g, ']]')}].[${payload.name.replace(/]/g, ']]')}]`
-      : dialect === 'mysql'
-        ? `\`${payload.name.replace(/`/g, '``')}\``
-        : `[${payload.name.replace(/]/g, ']]')}]`;
+  let target: string;
+  if (dialect === 'mssql') {
+    target =
+      payload.schema && payload.schema.toLowerCase() !== 'dbo'
+        ? `${qMssql(payload.schema)}.${qMssql(payload.name)}`
+        : qMssql(payload.name);
+  } else if (dialect === 'pg') {
+    target =
+      payload.schema && payload.schema !== 'public'
+        ? `${qPg(payload.schema)}.${qPg(payload.name)}`
+        : qPg(payload.name);
+  } else {
+    target = qMysql(payload.name);
+  }
   return dialect === 'mssql'
     ? `SELECT TOP 100 * FROM ${target};`
     : `SELECT * FROM ${target} LIMIT 100;`;
