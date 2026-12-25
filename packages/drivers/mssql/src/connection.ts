@@ -489,21 +489,31 @@ export class MssqlConnection implements Connection {
     table: string
   ): Promise<{ ddl: string; source: 'server' | 'generated' }> {
     const [tschema, tname] = table.includes('.') ? table.split('.') : ['dbo', table];
-    const path =
-      `[${schema.replace(/]/g, ']]')}]` +
-      `.[${tschema.replace(/]/g, ']]')}]` +
-      `.[${tname.replace(/]/g, ']]')}]`;
 
+    // 取模块定义（视图/存储过程/函数/触发器）。
+    // 必须用 [库].sys.sql_modules 三段名而不是 OBJECT_ID + OBJECT_DEFINITION：
+    // 对象 ID 只在本库有效，连接默认库 ≠ 目标库时 OBJECT_DEFINITION 恒返回 NULL
+    // （曾导致跨库视图全部退回生成的假 CREATE TABLE）。
+    const modSql = `
+      SELECT CAST(m.definition AS nvarchar(max)) AS definition
+      FROM ${quote3(schema, 'sys.sql_modules')} m
+      INNER JOIN ${quote3(schema, 'sys.objects')} o ON m.object_id = o.object_id
+      INNER JOIN ${quote3(schema, 'sys.schemas')} s ON o.schema_id = s.schema_id
+      WHERE s.name = '${escapeSqlLiteral(tschema)}' AND o.name = '${escapeSqlLiteral(tname)}'`;
     try {
-      const { rows } = await this.runSql(
-        `SELECT OBJECT_DEFINITION(OBJECT_ID(N'${escapeSqlLiteral(path)}')) AS ddl`
-      );
-      const ddl = rows[0]?.[0];
-      if (ddl && String(ddl).trim()) {
-        return { ddl: String(ddl).trim(), source: 'server' };
+      const { rows } = await this.runSql(modSql);
+      if (rows.length > 0) {
+        const def = rows[0][0];
+        if (def && String(def).trim()) {
+          return { ddl: String(def).trim(), source: 'server' };
+        }
+        // 有模块行但 definition 为 NULL → WITH ENCRYPTION 加密
+        throw new Error(`对象定义已加密（WITH ENCRYPTION），无法查看或修改：${tschema}.${tname}`);
       }
-    } catch {
-      /* 无权限或对象不存在 → 走生成 */
+      // 无模块行 → 表（等非模块对象）→ 走结构生成
+    } catch (e) {
+      if (e instanceof Error && e.message.includes('WITH ENCRYPTION')) throw e;
+      /* 查询失败 → 走生成 */
     }
 
     // 回退：按结构生成
