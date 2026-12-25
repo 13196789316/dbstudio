@@ -304,7 +304,7 @@ export function ConnectionTree() {
     });
   };
 
-  /** 新增表：空设计器 + 表名输入 */
+  /** 新增表（列设计器 Tab） */
   const openNewTableTab = (node: TreeNode) => {
     const database = node.payload?.schema ?? (node.kind === 'database' ? node.label : undefined);
     if (!node.connId || !database) return;
@@ -316,6 +316,22 @@ export function ConnectionTree() {
       sql: '',
       table: { database, table: '' },
       isNew: true,
+    });
+  };
+
+  /** 新建函数 / 存储过程（可视化设计器 Tab） */
+  const openNewRoutineTab = (node: TreeNode, kind: 'function' | 'procedure') => {
+    const database = node.payload?.schema ?? (node.kind === 'database' ? node.label : undefined);
+    if (!node.connId || !database) return;
+    useWorkspace.getState().openTab({
+      id: `design-new-${kind}-${node.connId}-${database}-${Date.now()}`,
+      title: kind === 'function' ? '新建函数' : '新建存储过程',
+      kind: 'designer',
+      connId: node.connId,
+      sql: '',
+      table: { database, table: '' },
+      isNew: true,
+      objectKind: kind,
     });
   };
 
@@ -418,10 +434,10 @@ export function ConnectionTree() {
         <ContextMenuItem onSelect={() => setNewObj({ node, kind: 'view' })}>
           <Eye size={12} /> 新建视图
         </ContextMenuItem>
-        <ContextMenuItem onSelect={() => setNewObj({ node, kind: 'function' })}>
+        <ContextMenuItem onSelect={() => openNewRoutineTab(node, 'function')}>
           <Braces size={12} /> 新建函数
         </ContextMenuItem>
-        <ContextMenuItem onSelect={() => setNewObj({ node, kind: 'procedure' })}>
+        <ContextMenuItem onSelect={() => openNewRoutineTab(node, 'procedure')}>
           <Cog size={12} /> 新建存储过程
         </ContextMenuItem>
         <ContextMenuItem onSelect={() => openErTab(node)}>
@@ -455,12 +471,12 @@ export function ConnectionTree() {
           </ContextMenuItem>
         )}
         {node.payload?.kind === 'function' && (
-          <ContextMenuItem onSelect={() => setNewObj({ node, kind: 'function' })}>
+          <ContextMenuItem onSelect={() => openNewRoutineTab(node, 'function')}>
             <Braces size={12} /> 新建函数
           </ContextMenuItem>
         )}
         {node.payload?.kind === 'procedure' && (
-          <ContextMenuItem onSelect={() => setNewObj({ node, kind: 'procedure' })}>
+          <ContextMenuItem onSelect={() => openNewRoutineTab(node, 'procedure')}>
             <Cog size={12} /> 新建存储过程
           </ContextMenuItem>
         )}

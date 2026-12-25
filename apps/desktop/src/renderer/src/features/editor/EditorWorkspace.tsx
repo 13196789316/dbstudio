@@ -34,6 +34,7 @@ import { TableDataTab } from '@/features/table-data/TableDataTab';
 import { HistoryDialog } from '@/features/history/HistoryDialog';
 import { TableDesigner } from '@/features/table-designer/TableDesigner';
 import { DefinitionDesigner } from '@/features/table-designer/DefinitionDesigner';
+import { RoutineDesigner } from '@/features/table-designer/RoutineDesigner';
 import { ErDiagram } from '@/features/er/ErDiagram';
 
 type ResultTab = 'result' | 'message' | 'plan';
@@ -338,11 +339,19 @@ export function EditorWorkspace() {
           tables={active.erTables}
         />
       ) : active && active.kind === 'designer' && active.table && active.connId ? (
-        active.objectKind && active.objectKind !== 'table' ? (
-          <DefinitionDesigner
+        active.objectKind === 'function' || active.objectKind === 'procedure' ? (
+          <RoutineDesigner
             connId={active.connId}
             table={active.table}
             objectKind={active.objectKind}
+            isNew={active.isNew}
+            dialect={dialect}
+          />
+        ) : active.objectKind === 'view' ? (
+          <DefinitionDesigner
+            connId={active.connId}
+            table={active.table}
+            objectKind="view"
             dialect={dialect}
           />
         ) : (
