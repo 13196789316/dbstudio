@@ -17,13 +17,14 @@ Navicat 风格的现代化桌面数据库管理工具，基于 **Electron + Node
 
 ## 功能特性
 
-- **连接管理**：SQL Server / MySQL 连接的增删改查、导入导出、只读连接写操作强制拦截
-- **SQL 编辑器**：智能补全（表/列级）、多结果集、执行计划、查询取消与超时、慢查询自动取消
-- **数据浏览与编辑**：表数据分页浏览、单元格编辑、变更预览与确认回滚
-- **对象设计器**：表/视图/函数结构设计，DDL 查看与生成
-- **ER 图**：表关系可视化
-- **数据传输**：跨库/跨实例数据迁移，覆盖模式二次确认
-- **效率工具**：命令面板（⌘K）、全局快捷键、SQL 历史（按连接隔离）、收藏、设置面板（主题/字号/历史策略）
+- **连接管理**：SQL Server / MySQL / PostgreSQL 连接的增删改查、导入导出、只读连接写操作强制拦截
+- **SQL 编辑器**：智能补全（表/列级，按方言高亮）、多结果集、执行计划、查询取消与超时、慢查询自动取消
+- **数据浏览与编辑**：表数据分页浏览、**排序**（列头快捷 + 多级排序条）、条件筛选、单元格编辑、变更预览（勾选确认）与冲突提示
+- **对象管理**：新建表/视图/函数/存储过程；表设计器（列/主键/**表注释与字段注释**）；函数/存储过程**可视化参数设计器**（IN/OUT/INOUT、返回类型、分栏拖拽）；DDL 查看与生成
+- **注释全链路**：树节点、数据页信息行、列头灰字展示；表/字段注释维护
+- **ER 图**：表关系可视化；**数据传输**：跨库/跨实例数据迁移，覆盖模式二次确认
+- **效率工具**：命令面板（⌘K）、全局快捷键、树键盘导航（↑↓ 选中 / ←→ 收展 / 回车打开）、SQL 历史（按连接隔离）、收藏
+- **设置**：主题模式、UI/SQL 字号、**动效开关**、历史保留策略；界面微动效（可关闭）
 
 ## 支持的数据库
 
@@ -31,6 +32,7 @@ Navicat 风格的现代化桌面数据库管理工具，基于 **Electron + Node
 |---|---|---|
 | SQL Server | **2008 R2** | 兼容级别 80/90/100/110 自适应：110+ 用 `OFFSET FETCH`，90–100 用 `ROW_NUMBER`，80 降级为流式不分页 |
 | MySQL | **5.7+** | 兼容 8.x `caching_sha2_password` 认证 |
+| PostgreSQL | **9.6+** | 主链路已支持（连接/浏览/查询/表数据编辑/DDL/注释）；表设计器、数据传输方言映射等进阶能力二期 |
 
 > 低版本兼容经过实测验证：T-SQL 生成以兼容级别 90（SQL Server 2005 行为）为方言基线。
 
@@ -40,10 +42,10 @@ Navicat 风格的现代化桌面数据库管理工具，基于 **Electron + Node
 
 | 文件 | 平台 |
 |---|---|
-| `dbstudio-0.1.0-mac-arm64.dmg` | Apple Silicon（M 系列） |
-| `dbstudio-0.1.0-mac-x64.dmg` | Intel Mac |
-| `dbstudio-0.1.0-win-x64-setup.exe` | Windows 64 位 |
-| `dbstudio-0.1.0-win-arm64-setup.exe` | Windows on ARM |
+| `dbstudio-<版本>-mac-arm64.dmg` | Apple Silicon（M 系列） |
+| `dbstudio-<版本>-mac-x64.dmg` | Intel Mac |
+| `dbstudio-<版本>-win-x64-setup.exe` | Windows 64 位 |
+| `dbstudio-<版本>-win-arm64-setup.exe` | Windows on ARM |
 
 **macOS**：dmg 拖入 Applications。安装包未签名，首次打开请右键 → 打开，或在「系统设置 → 隐私与安全性」中允许。
 
@@ -59,7 +61,7 @@ pnpm dev            # 启动开发模式（electron-vite）
 pnpm typecheck      # 全仓库类型检查
 pnpm build          # 构建 main/preload/renderer
 
-# 单元测试（SQL 生成器：分页 / DDL / 执行计划 / ER 布局 / 传输 / WHERE 构造）
+# 单元测试（SQL 生成器：分页 / DDL / 定义解析 / 执行计划 / ER 布局 / 传输 / WHERE 构造）
 node --test packages/sql-intel/src/*.test.ts
 ```
 
@@ -91,12 +93,13 @@ flowchart LR
         Pool[连接池]
         MSSQL[driver-mssql]
         MySQL[driver-mysql]
+        PG[driver-pg]
     end
     Preload[Preload · contextBridge 白名单]
     UI <--> Preload <--> IPC
     Menu -->|open-settings / new-query| Preload
     IPC <--> Pool
-    Pool --> MSSQL & MySQL
+    Pool --> MSSQL & MySQL & PG
     Store --- IPC
 ```
 
@@ -114,7 +117,7 @@ dbstudio/
 │   ├── shared/              # 共享类型、RPC 契约（Zod schema）
 │   ├── sql-intel/           # SQL 生成：分页、DDL、执行计划、ER 布局、传输
 │   ├── driver-core/         # 驱动抽象与错误模型
-│   ├── drivers/             # mssql / mysql 驱动实现
+│   ├── drivers/             # mssql / mysql / pg 驱动实现
 │   └── ui-kit/              # 基础 UI 组件
 └── scripts/                 # 打包辅助（NSIS 长路径修复等）
 ```
