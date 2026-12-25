@@ -108,6 +108,11 @@ export function ConnectionTree() {
   const [newObj, setNewObj] = useState<{ node: TreeNode; kind: NewObjectKind } | null>(null);
   const [editingConn, setEditingConn] = useState<ConnConfig | null>(null);
   const [nodeFilter, setNodeFilter] = useState('');
+  /**
+   * 筛选暂停：展开节点时暂停关键字过滤（展开后能看到全部库/表/视图/函数/过程），
+   * 直到用户再次修改关键词才重新匹配。
+   */
+  const [filterSuspended, setFilterSuspended] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [showExport, setShowExport] = useState(false);
   const [exportMode, setExportMode] = useState<'none' | 'ciphertext' | 'plaintext'>('ciphertext');
@@ -284,6 +289,8 @@ export function ConnectionTree() {
 
   const toggle = (node: TreeNode) => {
     const isOpen = expanded.has(node.id);
+    // 展开时暂停筛选：让用户看到该子树的全部内容；改关键词时重新生效
+    if (!isOpen) setFilterSuspended(true);
     setExpanded((s) => {
       const next = new Set(s);
       if (isOpen) next.delete(node.id);
@@ -298,12 +305,15 @@ export function ConnectionTree() {
    * 关键字过滤（与渲染一致）：**子树匹配** —— 自身匹配或任一后代匹配即显示。
    * 否则库名不匹配时整棵子树被隐藏，表/视图/函数/存储过程永远搜不到。
    */
-  const matchSubtree = useCallback((n: TreeNode): boolean => {
-    const kw = nodeFilter.trim().toLowerCase();
-    if (!kw) return true;
-    if (n.label.toLowerCase().includes(kw)) return true;
-    return !!n.children?.some(matchSubtree);
-  }, [nodeFilter]);
+  const matchSubtree = useCallback(
+    (n: TreeNode): boolean => {
+      const kw = nodeFilter.trim().toLowerCase();
+      if (!kw || filterSuspended) return true;
+      if (n.label.toLowerCase().includes(kw)) return true;
+      return !!n.children?.some(matchSubtree);
+    },
+    [nodeFilter, filterSuspended]
+  );
 
   /* ---------------- 键盘导航 ----------------
    * ↑↓ 切换选中；→ 展开文件夹（已展开则进首子级）；← 收起文件夹（已收起则回父级） */
@@ -919,13 +929,24 @@ export function ConnectionTree() {
         )}
       </div>
 
-      {/* 实时过滤已展开的表/视图/函数 */}
+      {/* 实时过滤库/表/视图/函数；展开节点时暂停，改关键词重新生效 */}
       <div className="shrink-0 border-t border-border px-2 py-1.5">
         <input
-          className="input h-7 text-xs"
           placeholder="过滤库 / 表 / 视图 / 函数…"
           value={nodeFilter}
-          onChange={(e) => setNodeFilter(e.target.value)}
+          title={
+            filterSuspended && nodeFilter
+              ? '展开节点后已暂停筛选（显示全部内容）；修改关键词重新生效'
+              : undefined
+          }
+          className={cn(
+            'input h-7 text-xs',
+            filterSuspended && nodeFilter && 'opacity-60'
+          )}
+          onChange={(e) => {
+            setNodeFilter(e.target.value);
+            setFilterSuspended(false); // 改关键词 → 重新匹配
+          }}
         />
       </div>
 
