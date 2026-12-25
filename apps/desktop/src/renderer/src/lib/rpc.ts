@@ -38,12 +38,20 @@ export async function rpcStream(
   const res = await window.dbapi.stream(method, params);
   if ('error' in res) throw new RpcError(res.error);
   const streamId = res.streamId;
-  const off = window.dbapi.onStream(streamId, onEvent);
+  // 终态事件后自动退订：否则 preload 的 streamCbs 条目会随每次查询累积泄漏
+  let off: (() => void) | undefined;
+  off = window.dbapi.onStream(streamId, (e) => {
+    try {
+      onEvent(e);
+    } finally {
+      if (e.type === 'end' || e.type === 'error') off?.();
+    }
+  });
   return {
     streamId,
     cancel: () => {
       window.dbapi.cancel(streamId);
-      off();
+      off?.();
     },
   };
 }

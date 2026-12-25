@@ -112,10 +112,19 @@ export function ConnectionTree() {
   const [exportMode, setExportMode] = useState<'none' | 'ciphertext' | 'plaintext'>('ciphertext');
 
   /** 提示 5 秒自动消失 */
+  const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flash = (n: { kind: 'ok' | 'err'; text: string }) => {
     setNotice(n);
-    setTimeout(() => setNotice(null), 5000);
+    // 叠加提示时清掉旧定时器，避免提前清掉新提示
+    if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+    flashTimerRef.current = setTimeout(() => setNotice(null), 5000);
   };
+  useEffect(
+    () => () => {
+      if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+    },
+    []
+  );
 
   /** 导出连接配置 */
   const doExport = async (passwordMode: 'none' | 'ciphertext' | 'plaintext') => {

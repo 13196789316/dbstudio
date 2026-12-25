@@ -135,9 +135,11 @@ export function App() {
                 const onUp = () => {
                   window.removeEventListener('mousemove', onMove);
                   window.removeEventListener('mouseup', onUp);
+                  window.removeEventListener('blur', onUp);
                 };
                 window.addEventListener('mousemove', onMove);
                 window.addEventListener('mouseup', onUp);
+                window.addEventListener('blur', onUp);
               }}
             />
           </div>

@@ -35,12 +35,15 @@ export function HSplitter({
         const onUp = () => {
           window.removeEventListener('mousemove', onMove);
           window.removeEventListener('mouseup', onUp);
+          window.removeEventListener('blur', onUp);
           document.body.style.cursor = '';
           onDragEnd?.();
         };
         document.body.style.cursor = 'row-resize';
         window.addEventListener('mousemove', onMove);
         window.addEventListener('mouseup', onUp);
+        // 窗口失焦（鼠标拖出窗口外松开）时兜底清理，避免监听器卡死
+        window.addEventListener('blur', onUp);
       }}
     >
       {children ?? (
