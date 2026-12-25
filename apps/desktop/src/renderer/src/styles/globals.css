@@ -179,3 +179,30 @@ textarea,
   animation-duration: 0.01ms !important;
   transition-duration: 0.01ms !important;
 }
+
+/* ---------------- 启动入场动画（品牌 splash：图标弹入 + 光泽扫过 + 文字浮现） ---------------- */
+@keyframes splash-icon-in {
+  0% { opacity: 0; transform: scale(0.72); }
+  60% { opacity: 1; transform: scale(1.04); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes splash-text-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes splash-glow-in {
+  from { opacity: 0; transform: scale(0.8); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes splash-sheen {
+  from { transform: translateX(-130%) skewX(-18deg); }
+  to { transform: translateX(230%) skewX(-18deg); }
+}
+
+.splash-icon { animation: splash-icon-in 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.splash-text { animation: splash-text-in 0.5s ease-out 0.3s both; }
+.splash-glow { animation: splash-glow-in 0.7s ease-out 0.1s both; }
+.splash-sheen {
+  background: linear-gradient(105deg, transparent 32%, rgba(255, 255, 255, 0.45) 50%, transparent 68%);
+  animation: splash-sheen 0.65s ease-out 0.55s both;
+}

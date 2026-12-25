@@ -12,12 +12,14 @@ import { useWorkspace } from '@/stores/workspace';
 import { useTransfer } from '@/stores/transfer';
 import { useSettings, applyUiScale, applySqlFontSize } from '@/stores/settings';
 import { SettingsDialog } from '@/features/settings/SettingsDialog';
+import { AppSplash } from '@/components/AppSplash';
 
 export function App() {
   const initTheme = useTheme((s) => s.init);
   const { sidebarWidth, setSidebarWidth, openTab } = useWorkspace();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [splashOpen, setSplashOpen] = useState(true);
   const settings = useSettings((s) => s.settings);
   const loadSettings = useSettings((s) => s.load);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -25,6 +27,7 @@ export function App() {
   const transferOpen = useTransfer((s) => s.open);
   const transferClose = useTransfer((s) => s.close);
   const transferSrcConn = useTransfer((s) => s.sourceConnId);
+  const closeSplash = useCallback(() => setSplashOpen(false), []);
   const transferSrcDb = useTransfer((s) => s.sourceDb);
 
   useEffect(() => {
@@ -111,6 +114,7 @@ export function App() {
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-bg">
+      <AppSplash open={splashOpen} onDone={closeSplash} />
       <TitleBar onOpenPalette={() => setPaletteOpen(true)} onOpenSettings={() => setSettingsOpen(true)} />
       <div className="flex min-h-0 flex-1">
         {/* 侧栏：连接树 */}

@@ -58,10 +58,14 @@ function createWindow(): void {
   });
 
   if (isDev && process.env.VITE_DEV_SERVER_URL) {
-    mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
+    const e2eQs = process.env.DBSTUDIO_E2E_TARGETS ? '?e2e=1' : '';
+    mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL + e2eQs);
     mainWindow.webContents.openDevTools({ mode: 'detach' });
   } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'));
+    mainWindow.loadFile(
+      join(__dirname, '../renderer/index.html'),
+      process.env.DBSTUDIO_E2E_TARGETS ? { query: { e2e: '1' } } : undefined
+    );
   }
 
   mainWindow.on('closed', () => {
