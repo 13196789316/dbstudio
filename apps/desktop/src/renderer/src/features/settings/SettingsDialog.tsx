@@ -155,6 +155,30 @@ function AppearanceSection() {
           SELECT * FROM users WHERE id = 1;
         </div>
       </Section>
+
+      <Section title="动效" desc="界面过渡动画开关；关闭后所有切换立即完成，无动画">
+        <div className="flex gap-2">
+          {(
+            [
+              [true, '开启'],
+              [false, '关闭'],
+            ] as [boolean, string][]
+          ).map(([v, label]) => (
+            <button
+              key={String(v)}
+              className={cn(
+                'rounded-md border px-3 py-1.5 text-xs transition-colors',
+                settings.animations === v
+                  ? 'border-accent bg-accent/10 text-accent'
+                  : 'border-border text-fg-muted hover:bg-surface-2'
+              )}
+              onClick={() => set({ animations: v })}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </Section>
     </div>
   );
 }

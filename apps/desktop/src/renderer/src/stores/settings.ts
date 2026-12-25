@@ -14,6 +14,9 @@ export interface AppSettings {
   uiScale: ScaleOption;
   /** SQL 编辑器字号 */
   sqlFontSize: ScaleOption;
+  /* 动效 */
+  /** 界面过渡动画开关（关闭后所有动画/过渡立即完成） */
+  animations: boolean;
   /* 历史记录 */
   /** 历史保留天数 */
   historyDays: number;
@@ -24,6 +27,7 @@ export interface AppSettings {
 export const DEFAULT_SETTINGS: AppSettings = {
   themeMode: 'system',
   uiScale: 'small',
+  animations: true,
   sqlFontSize: 'small',
   historyDays: 90,
   historyMaxPerConn: 1000,

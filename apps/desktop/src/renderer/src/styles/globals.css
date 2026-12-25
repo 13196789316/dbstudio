@@ -164,7 +164,7 @@ textarea,
   transition: grid-template-rows 0.16s ease-out, opacity 0.16s ease-out;
 }
 
-/* 无障碍：减弱动态效果时全部退化为即时切换 */
+/* 无障碍 / 设置关闭动效：退化为即时切换 */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -172,4 +172,10 @@ textarea,
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+[data-animations='off'] *,
+[data-animations='off'] *::before,
+[data-animations='off'] *::after {
+  animation-duration: 0.01ms !important;
+  transition-duration: 0.01ms !important;
 }

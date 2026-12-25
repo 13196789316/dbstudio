@@ -77,6 +77,21 @@ function designTitle(kind?: string): string {
         : '设计表';
 }
 
+/** hover 提示用的类型名 */
+function kindLabel(node: TreeNode): string {
+  if (node.kind === 'object') {
+    const id = node.id;
+    return id.includes('/cat/view')
+      ? '视图'
+      : id.includes('/cat/function')
+        ? '函数'
+        : id.includes('/cat/procedure')
+          ? '存储过程'
+          : '表';
+  }
+  return node.kind === 'category' ? '文件夹' : node.kind === 'database' ? '数据库' : '连接';
+}
+
 export function ConnectionTree() {
   const [connections, setConnections] = useState<ConnConfig[]>([]);
   const [roots, setRoots] = useState<TreeNode[]>([]);
@@ -595,6 +610,7 @@ export function ConnectionTree() {
               node.kind === 'object' && 'cursor-grab active:cursor-grabbing'
             )}
             style={{ paddingLeft: 8 + depth * 14 }}
+            title={`${kindLabel(node)} · ${node.label}${node.comment ? ` — ${node.comment}` : ''}`}
             draggable={node.kind === 'object'}
             onDragStart={(e) => {
               if (node.kind !== 'object') return;
@@ -614,7 +630,13 @@ export function ConnectionTree() {
             }}
             onClick={() => {
               setSelected(node.id);
-              if (canExpand) toggle(node);
+              // 文件夹（连接/库/分类）：左键仅收起，展开走右键；
+              // 对象（表/视图/函数/过程）：仅选中，双击打开
+              if (canExpand && expanded.has(node.id)) toggle(node);
+            }}
+            onContextMenu={() => {
+              // 右键：收起的文件夹先展开（菜单照常弹出）
+              if (canExpand && !expanded.has(node.id)) toggle(node);
             }}
             onDoubleClick={() => {
               if (node.kind === 'object' && node.payload?.tableRef) {

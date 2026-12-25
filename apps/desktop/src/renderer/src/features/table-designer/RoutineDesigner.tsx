@@ -3,7 +3,7 @@
  * 参数表（名称 / IN·OUT·INOUT / 类型 / 长度·精度 / 默认值）+ 返回类型 + 主体，
  * 自动生成 CREATE 定义；保存走确认执行。解析失败自动回退纯 SQL 编辑。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   RefreshCw,
   Save,
@@ -32,6 +32,7 @@ import {
 import { rpc, errorMessage } from '@/lib/rpc';
 import type { TableRef } from '@/stores/workspace';
 import { useSchemaVersion } from '@/stores/schema';
+import { HSplitter } from '@/components/HSplitter';
 import { DefinitionDesigner } from './DefinitionDesigner';
 
 interface Props {
@@ -149,6 +150,41 @@ export function RoutineDesigner({ connId, table, objectKind, isNew, dialect }: P
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const invalidate = useSchemaVersion((s) => s.invalidate);
+  // 参数区/预览区高度（可拖拽调整；参数多时避免把主体挤出视口）
+  const [paramsH, setParamsH] = useState(240);
+  const [previewH, setPreviewH] = useState(120);
+  // 拖拽可能与渲染同帧结束：增量同步写 ref，结束时按 ref 持久化
+  const splitRef = useRef({ paramsH: 240, previewH: 120 });
+
+  useEffect(() => {
+    void window.dbapi
+      ?.uiStateGet<{ paramsH?: number; previewH?: number }>('routineSplit')
+      .then((s) => {
+        if (s?.paramsH) {
+          setParamsH(s.paramsH);
+          splitRef.current.paramsH = s.paramsH;
+        }
+        if (s?.previewH) {
+          setPreviewH(s.previewH);
+          splitRef.current.previewH = s.previewH;
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+  const persistSplit = useCallback(() => {
+    void window.dbapi?.uiStateSet('routineSplit', { ...splitRef.current });
+  }, []);
+
+  const dragParams = useCallback((dy: number) => {
+    const n = Math.min(Math.max(splitRef.current.paramsH + dy, 120), window.innerHeight - 280);
+    splitRef.current.paramsH = n;
+    setParamsH(n);
+  }, []);
+  const dragPreview = useCallback((dy: number) => {
+    const n = Math.min(Math.max(splitRef.current.previewH - dy, 48), 260);
+    splitRef.current.previewH = n;
+    setPreviewH(n);
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -337,9 +373,10 @@ export function RoutineDesigner({ connId, table, objectKind, isNew, dialect }: P
           <Loader2 size={16} className="animate-spin" />
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col overflow-auto">
-          {/* 参数表 */}
-          <div className="shrink-0 px-3 pt-2">
+        <div className="flex min-h-0 flex-1 flex-col">
+          {/* 参数表（定高可调，内部滚动） */}
+          <div className="shrink-0 overflow-hidden" style={{ height: paramsH }}>
+            <div className="h-full overflow-y-auto px-3 pt-2">
             <div className="mb-1 flex items-center gap-2">
               <span className="text-xs font-medium text-fg">参数</span>
               <button
@@ -463,28 +500,35 @@ export function RoutineDesigner({ connId, table, objectKind, isNew, dialect }: P
                 )}
               </tbody>
             </table>
+            </div>
           </div>
+          <HSplitter onDelta={dragParams} onDragEnd={persistSplit} />
 
           {/* 主体 */}
           <div className="flex min-h-0 flex-1 flex-col px-3 pb-2 pt-2">
             <div className="mb-1 text-xs font-medium text-fg">主体</div>
             <textarea
-              className="input min-h-[160px] flex-1 resize-none px-2 py-1.5 font-mono text-xs leading-relaxed"
+              className="input min-h-0 w-full flex-1 resize-none px-2 py-1.5 font-mono text-xs leading-relaxed"
               spellCheck={false}
               value={effDef.body}
               onChange={(e) => setDef((d) => (d ? { ...d, body: e.target.value } : d))}
             />
           </div>
 
-          {/* SQL 预览 */}
-          {createSql && (
-            <div className="shrink-0 border-t border-border bg-surface-2 px-3 py-1.5">
-              <div className="mb-0.5 text-2xs text-fg-subtle">生成的定义</div>
-              <pre className="selectable max-h-20 overflow-auto whitespace-pre-wrap font-mono text-2xs text-fg-muted">
-                {createSql}
+          <HSplitter onDelta={dragPreview} onDragEnd={persistSplit} />
+
+          {/* SQL 预览（定高可调） */}
+          <div
+            className="shrink-0 overflow-hidden border-t border-border bg-surface-2"
+            style={{ height: previewH }}
+          >
+            <div className="flex h-full flex-col px-3 py-1.5">
+              <div className="mb-0.5 shrink-0 text-2xs text-fg-subtle">生成的定义</div>
+              <pre className="selectable min-h-0 flex-1 overflow-auto whitespace-pre-wrap font-mono text-2xs text-fg-muted">
+                {createSql || '（填写名称后生成）'}
               </pre>
             </div>
-          )}
+          </div>
         </div>
       )}
     </div>

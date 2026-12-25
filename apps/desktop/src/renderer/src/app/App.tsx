@@ -36,7 +36,9 @@ export function App() {
   useEffect(() => {
     applyUiScale(settings.uiScale);
     applySqlFontSize(settings.sqlFontSize);
-  }, [settings.uiScale, settings.sqlFontSize]);
+    // 动效开关：off 时 CSS 全局降级为即时切换（见 globals.css）
+    document.documentElement.dataset.animations = settings.animations ? 'on' : 'off';
+  }, [settings.uiScale, settings.sqlFontSize, settings.animations]);
 
   // 主题同步：settings.themeMode ↔ theme store（设置弹窗改 themeMode 即生效；
   // 标题栏切换主题则回写 settings，两边始终一致）
