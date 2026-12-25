@@ -26,6 +26,7 @@ import { rpc, errorMessage } from '@/lib/rpc';
 import { readTreeDragPayload, defaultSelectSql, TREE_DRAG_MIME } from '@/lib/dragdrop';
 import { isUnconditionalWrite } from '@dbstudio/sql-intel';
 import { SqlEditor, type EditorCatalog, type SqlEditorHandle } from './SqlEditor';
+import { HSplitter } from '@/components/HSplitter';
 import { ResultGrid } from '@/features/grid/ResultGrid';
 import { PlanView } from '@/features/plan/PlanView';
 import type { PlanNode } from '@dbstudio/shared';
@@ -47,6 +48,30 @@ export function EditorWorkspace() {
 
   const { result, meta, batches, rowCount, run, cancel, setActiveSet } = useQueryResult();
   const editorRef = useRef<SqlEditorHandle>(null);
+  // SQL 编辑器高度（拖拽调整与结果区的占比；持久化）
+  const [editorH, setEditorH] = useState(() =>
+    Math.max(160, Math.round((window.innerHeight - 240) * 0.5))
+  );
+  const editorHRef = useRef(editorH);
+  useEffect(() => {
+    void window.dbapi
+      ?.uiStateGet<{ h?: number }>('editorSplit')
+      .then((v) => {
+        if (v?.h) {
+          setEditorH(v.h);
+          editorHRef.current = v.h;
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+  const dragEditor = useCallback((dy: number) => {
+    const n = Math.min(Math.max(editorHRef.current + dy, 120), window.innerHeight - 280);
+    editorHRef.current = n;
+    setEditorH(n);
+  }, []);
+  const persistEditor = useCallback(() => {
+    void window.dbapi?.uiStateSet('editorSplit', { h: editorHRef.current });
+  }, []);
   const [plan, setPlan] = useState<{ nodes: PlanNode[]; dialect: 'mssql' | 'mysql' | 'pg'; durationMs: number } | null>(null);
   const [explaining, setExplaining] = useState(false);
   const [resultTab, setResultTab] = useState<ResultTab>('message');
@@ -466,7 +491,7 @@ export function EditorWorkspace() {
           </div>
 
           {/* 编辑器（右键菜单） */}
-          <div className="flex min-h-0 flex-[3] flex-col">
+          <div className="flex shrink-0 flex-col overflow-hidden" style={{ height: editorH }}>
             <ContextMenu>
               <ContextMenuTrigger asChild>
                 <div className="min-h-0 flex-1">
@@ -522,8 +547,10 @@ export function EditorWorkspace() {
             </ContextMenu>
           </div>
 
+          <HSplitter onDelta={dragEditor} onDragEnd={persistEditor} />
+
           {/* 结果区 */}
-          <div className="flex min-h-0 flex-[2] flex-col border-t border-border bg-surface">
+          <div className="flex min-h-0 flex-1 flex-col border-t border-border bg-surface">
             {/* 多结果集子标签 */}
             {result.resultSets.length > 1 && (
               <div className="flex h-7 shrink-0 items-center gap-1 border-b border-border bg-surface-2/50 px-2">
