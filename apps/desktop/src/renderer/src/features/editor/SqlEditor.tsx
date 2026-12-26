@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import { forwardRef, memo, useEffect, useImperativeHandle, useRef } from 'react';
 import { EditorState, Compartment } from '@codemirror/state';
 import {
   EditorView,
@@ -99,10 +99,13 @@ export interface SqlEditorHandle {
   insert: (text: string) => void;
 }
 
-export const SqlEditor = forwardRef<SqlEditorHandle, SqlEditorProps>(function SqlEditor(
-  { value, onChange, dialect, catalog, onExecute, onExplain, errorLine },
-  ref
-) {
+// memo：流式取数期间父级高频重渲时，编辑器 DOM 不跟着 reconcile
+// （CodeMirror 自身增量渲染，外层只需在 value/dialect/catalog 变化时响应）
+export const SqlEditor = memo(
+  forwardRef<SqlEditorHandle, SqlEditorProps>(function SqlEditor(
+    { value, onChange, dialect, catalog, onExecute, onExplain, errorLine },
+    ref
+  ) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
@@ -302,7 +305,8 @@ export const SqlEditor = forwardRef<SqlEditorHandle, SqlEditorProps>(function Sq
       }}
     />
   );
-});
+})
+);
 
 function makeLang(dialect: 'mysql' | 'mssql' | 'pg', catalog?: EditorCatalog) {
   const d: SQLDialect =

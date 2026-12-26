@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, memo } from 'react';
 import {
   Play,
   Square,
@@ -20,7 +20,7 @@ import {
 import { Button, cn, ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut } from '@dbstudio/ui-kit';
 import type { CellValue, ConnConfig } from '@dbstudio/shared';
 import { displayDbType } from '@dbstudio/shared';
-import { useWorkspace, type TableRef } from '@/stores/workspace';
+import { useWorkspace, type TableRef, type EditorTab } from '@/stores/workspace';
 import { useQueryResult } from '@/lib/useQueryResult';
 import { rpc, errorMessage } from '@/lib/rpc';
 import { readTreeDragPayload, defaultSelectSql, TREE_DRAG_MIME } from '@/lib/dragdrop';
@@ -44,7 +44,7 @@ type ResultTab = 'result' | 'message' | 'plan';
 const PAGE_SIZE = 500;
 
 export function EditorWorkspace() {
-  const { tabs, activeTabId, setActive, closeTab, updateSql } = useWorkspace();
+  const { tabs, activeTabId, updateSql } = useWorkspace();
   const active = tabs.find((t) => t.id === activeTabId);
 
   const { result, meta, batches, rowCount, run, cancel, setActiveSet } = useQueryResult();
@@ -61,22 +61,33 @@ export function EditorWorkspace() {
   >(new Map());
   const [showChangePreview, setShowChangePreview] = useState(false);
 
+  /** 流式期间 result/cellChanges 高频变化；回调走 ref 取最新值，保持引用稳定（结果网格 memo 依赖） */
+  const resultRef = useRef(result);
+  resultRef.current = result;
+  const editCtxRef = useRef(editCtx);
+  editCtxRef.current = editCtx;
+  const cellChangesRef = useRef(cellChanges);
+  cellChangesRef.current = cellChanges;
+
   /** 当前结果集第 rowIdx 行 col 列的原始值（跨批次定位） */
-  const cellAt = (rowIdx: number, col: string): CellValue => {
-    const set = result.resultSets[result.activeSet];
+  const cellAt = useCallback((rowIdx: number, col: string): CellValue => {
+    const r = resultRef.current;
+    const set = r.resultSets[r.activeSet];
     let i = rowIdx;
     for (const b of set?.batches ?? []) {
       if (i < b.rowCount) return (b.data[col] ?? [])[i] ?? null;
       i -= b.rowCount;
     }
     return null;
-  };
+  }, []);
 
   // 查询完成 → 尝试识别单表 + 校验主键在结果中 → 开启编辑
   useEffect(() => {
     if (result.status === 'running' || result.status === 'streaming') {
       setEditCtx(null);
-      setCellChanges(new Map());
+      // 流式期间每次 result 变化都会进这里：空 Map 时保持原引用，
+      // 否则 cellOverrides 每 chunk 换新对象 → 结果网格 memo 全失效
+      setCellChanges((prev) => (prev.size === 0 ? prev : new Map()));
       return;
     }
     if (result.status !== 'done') return;
@@ -128,51 +139,62 @@ export function EditorWorkspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result]);
 
-  /** 单元格提交 → 变更集（原值做乐观锁） */
-  const commitCell = (rowIdx: number, col: string, value: string) => {
-    if (!editCtx || !editCtx.tableCols.has(col)) return; // 计算列等非表列不可写
-    const set = result.resultSets[result.activeSet];
-    const colNames = set?.meta?.columns.map((c) => c.name) ?? [];
-    const pkVals = editCtx.pkCols.map((c) => cellAt(rowIdx, c));
-    if (pkVals.some((v) => v === null || v === undefined)) return;
-    // 以行号为键：结果固定（新查询会清空变更），显示覆盖按行号回写
-    const key = String(rowIdx);
-    const original: Record<string, CellValue> = {};
-    for (const c of colNames) original[c] = cellAt(rowIdx, c);
-    const newVal: CellValue = value === 'NULL' || value === '' ? null : value;
-    const prevVal = original[col];
-    const unchanged =
-      (prevVal === null && newVal === null) ||
-      (prevVal !== null && newVal !== null && String(prevVal) === String(newVal));
-    setCellChanges((prev) => {
-      const next = new Map(prev);
-      const ex = next.get(key);
-      if (unchanged) {
-        if (ex) {
-          const changed = new Set(ex.changed);
-          changed.delete(col);
-          if (changed.size === 0) next.delete(key);
-          else next.set(key, { ...ex, changed });
+  /** 单元格提交 → 变更集（原值做乐观锁）；引用稳定，内部读 ref */
+  const commitCell = useCallback(
+    (rowIdx: number, col: string, value: string) => {
+      const editCtx = editCtxRef.current;
+      if (!editCtx || !editCtx.tableCols.has(col)) return; // 计算列等非表列不可写
+      const r = resultRef.current;
+      const set = r.resultSets[r.activeSet];
+      const colNames = set?.meta?.columns.map((c) => c.name) ?? [];
+      const pkVals = editCtx.pkCols.map((c) => cellAt(rowIdx, c));
+      if (pkVals.some((v) => v === null || v === undefined)) return;
+      // 以行号为键：结果固定（新查询会清空变更），显示覆盖按行号回写
+      const key = String(rowIdx);
+      const original: Record<string, CellValue> = {};
+      for (const c of colNames) original[c] = cellAt(rowIdx, c);
+      const newVal: CellValue = value === 'NULL' || value === '' ? null : value;
+      const prevVal = original[col];
+      const unchanged =
+        (prevVal === null && newVal === null) ||
+        (prevVal !== null && newVal !== null && String(prevVal) === String(newVal));
+      setCellChanges((prev) => {
+        const next = new Map(prev);
+        const ex = next.get(key);
+        if (unchanged) {
+          if (ex) {
+            const changed = new Set(ex.changed);
+            changed.delete(col);
+            if (changed.size === 0) next.delete(key);
+            else next.set(key, { ...ex, changed });
+          }
+          return next;
         }
+        const changed = new Set(ex?.changed ?? []);
+        changed.add(col);
+        next.set(key, {
+          original: ex?.original ?? original,
+          values: { ...(ex?.values ?? original), [col]: newVal },
+          changed,
+        });
         return next;
-      }
-      const changed = new Set(ex?.changed ?? []);
-      changed.add(col);
-      next.set(key, {
-        original: ex?.original ?? original,
-        values: { ...(ex?.values ?? original), [col]: newVal },
-        changed,
       });
-      return next;
-    });
-  };
+    },
+    [cellAt]
+  );
 
-  const getCellState = (rowIdx: number, col: string): CellState => {
-    if (!editCtx) return 'normal';
-    const pkVals = editCtx.pkCols.map((c) => cellAt(rowIdx, c));
-    if (pkVals.some((v) => v === null || v === undefined)) return 'normal';
-    return cellChanges.get(String(rowIdx))?.changed.has(col) ? 'updated' : 'normal';
-  };
+  const getCellState = useCallback(
+    (rowIdx: number, col: string): CellState => {
+      const editCtx = editCtxRef.current;
+      if (!editCtx) return 'normal';
+      const pkVals = editCtx.pkCols.map((c) => cellAt(rowIdx, c));
+      if (pkVals.some((v) => v === null || v === undefined)) return 'normal';
+      return cellChangesRef.current.get(String(rowIdx))?.changed.has(col)
+        ? 'updated'
+        : 'normal';
+    },
+    [cellAt]
+  );
 
   /** 已改动单元格的显示覆盖：rowIdx:col → 新值（失焦后不回跳） */
   const cellOverrides = useMemo(() => {
@@ -426,6 +448,19 @@ export function EditorWorkspace() {
     }
   }, [active?.connId, active?.database, active?.sql]);
 
+  // SqlEditor 已 memo：这三个回调必须保持引用稳定，否则流式期间 memo 失效
+  const onEditorChange = useCallback(
+    (v: string) => {
+      if (active) updateSql(active.id, v);
+    },
+    [active?.id, updateSql]
+  );
+  const onEditorExecute = useCallback(
+    (text: string, kind: 'selection' | 'statement' | 'all') => execute(text, kind, 1),
+    [execute]
+  );
+  const onEditorExplain = useCallback(() => void explain(), [explain]);
+
   return (
     <div
       className="flex min-w-0 flex-1 flex-col"
@@ -437,60 +472,10 @@ export function EditorWorkspace() {
       }}
       onDrop={onWorkspaceDrop}
     >
-      {/* Tab 栏 */}
+      {/* Tab 栏（TabItem memo：流式期间结果状态高频变化不重渲整个 tab 栏） */}
       <div className="flex h-9 shrink-0 items-end gap-0 border-b border-border bg-surface-2 px-1">
         {tabs.map((t) => (
-          <ContextMenu key={t.id}>
-            <ContextMenuTrigger asChild>
-              <div
-                className={cn(
-                  'anim-pop-in group flex h-8 max-w-[200px] cursor-default items-center gap-1.5 rounded-t-md border border-b-0 px-3 text-xs',
-                  t.id === activeTabId
-                    ? 'border-border bg-surface text-fg'
-                    : 'border-transparent text-fg-muted hover:text-fg'
-                )}
-                onClick={() => setActive(t.id)}
-              >
-                <span className="truncate">
-                  {t.title}
-                  {t.dirty && <span className="ml-1 text-accent">•</span>}
-                </span>
-                <button
-                  className="ml-1 rounded p-0.5 opacity-0 transition-opacity hover:bg-surface-3 group-hover:opacity-100"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    closeTab(t.id);
-                  }}
-                >
-                  <X size={11} />
-                </button>
-              </div>
-            </ContextMenuTrigger>
-            <ContextMenuContent>
-              <ContextMenuItem onSelect={() => closeTab(t.id)}>
-                <X size={12} /> 关闭
-                <ContextMenuShortcut>⌘W</ContextMenuShortcut>
-              </ContextMenuItem>
-              <ContextMenuItem
-                onSelect={() => {
-                  tabs.filter((o) => o.id !== t.id).forEach((o) => closeTab(o.id));
-                }}
-              >
-                关闭其他
-              </ContextMenuItem>
-              <ContextMenuItem onSelect={() => tabs.forEach((o) => closeTab(o.id))}>
-                关闭全部
-              </ContextMenuItem>
-              <ContextMenuSeparator />
-              <ContextMenuItem
-                onSelect={() => {
-                  void navigator.clipboard.writeText(t.sql);
-                }}
-              >
-                <Copy size={12} /> 复制 SQL
-              </ContextMenuItem>
-            </ContextMenuContent>
-          </ContextMenu>
+          <TabItem key={t.id} t={t} active={t.id === activeTabId} />
         ))}
       </div>
 
@@ -634,12 +619,12 @@ export function EditorWorkspace() {
                   <SqlEditor
                     ref={editorRef}
                     value={active.sql}
-                    onChange={(v) => updateSql(active.id, v)}
+                    onChange={onEditorChange}
                     dialect={dialect}
                     catalog={catalog}
                     errorLine={result.error?.position?.line ?? null}
-                    onExecute={(text, kind) => execute(text, kind, 1)}
-                    onExplain={() => void explain()}
+                    onExecute={onEditorExecute}
+                    onExplain={onEditorExplain}
                   />
                 </div>
               </ContextMenuTrigger>
@@ -956,3 +941,71 @@ export function EditorWorkspace() {
     </div>
   );
 }
+
+/** Tab 栏单个页签（memo：t 引用不变且 active 不变则跳过重渲） */
+const TabItem = memo(function TabItem({ t, active }: { t: EditorTab; active: boolean }) {
+  // 回调内走 getState()，不依赖外部渲染作用域 → 引用恒定，memo 才有效
+  const select = () => useWorkspace.getState().setActive(t.id);
+  const close = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    useWorkspace.getState().closeTab(t.id);
+  };
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <div
+          className={cn(
+            'anim-pop-in group flex h-8 max-w-[200px] cursor-default items-center gap-1.5 rounded-t-md border border-b-0 px-3 text-xs',
+            active
+              ? 'border-border bg-surface text-fg'
+              : 'border-transparent text-fg-muted hover:text-fg'
+          )}
+          onClick={select}
+        >
+          <span className="truncate">
+            {t.title}
+            {t.dirty && <span className="ml-1 text-accent">•</span>}
+          </span>
+          <button
+            className="ml-1 rounded p-0.5 opacity-0 transition-opacity hover:bg-surface-3 group-hover:opacity-100"
+            onClick={close}
+          >
+            <X size={11} />
+          </button>
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent>
+        <ContextMenuItem
+          onSelect={() => useWorkspace.getState().closeTab(t.id)}
+        >
+          <X size={12} /> 关闭
+          <ContextMenuShortcut>⌘W</ContextMenuShortcut>
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() => {
+            const st = useWorkspace.getState();
+            st.tabs.filter((o) => o.id !== t.id).forEach((o) => st.closeTab(o.id));
+          }}
+        >
+          关闭其他
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() => {
+            const st = useWorkspace.getState();
+            st.tabs.forEach((o) => st.closeTab(o.id));
+          }}
+        >
+          关闭全部
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          onSelect={() => {
+            void navigator.clipboard.writeText(t.sql);
+          }}
+        >
+          <Copy size={12} /> 复制 SQL
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+});

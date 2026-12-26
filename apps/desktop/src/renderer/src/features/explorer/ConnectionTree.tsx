@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ChevronDown,
   ChevronRight,
@@ -107,7 +108,11 @@ export function ConnectionTree() {
   /** 新建视图/函数/存储过程的目标节点（数据库或分类节点） */
   const [newObj, setNewObj] = useState<{ node: TreeNode; kind: NewObjectKind } | null>(null);
   const [editingConn, setEditingConn] = useState<ConnConfig | null>(null);
+  /** 输入框即时值（防抖前） */
+  const [filterText, setFilterText] = useState('');
+  /** 防抖后的实际过滤关键字（matchSubtree 用它，打字不再每键全树重算） */
   const [nodeFilter, setNodeFilter] = useState('');
+  const filterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /**
    * 筛选暂停：展开节点时暂停关键字过滤（展开后能看到全部库/表/视图/函数/过程），
    * 直到用户再次修改关键词才重新匹配。
@@ -304,32 +309,75 @@ export function ConnectionTree() {
   /**
    * 关键字过滤（与渲染一致）：**子树匹配** —— 自身匹配或任一后代匹配即显示。
    * 否则库名不匹配时整棵子树被隐藏，表/视图/函数/存储过程永远搜不到。
+   * kw 提到回调外只算一次（原来每个节点每次都 trim+toLowerCase）。
    */
+  const kw = filterSuspended ? '' : nodeFilter.trim().toLowerCase();
   const matchSubtree = useCallback(
     (n: TreeNode): boolean => {
-      const kw = nodeFilter.trim().toLowerCase();
-      if (!kw || filterSuspended) return true;
+      if (!kw) return true;
       if (n.label.toLowerCase().includes(kw)) return true;
       return !!n.children?.some(matchSubtree);
     },
-    [nodeFilter, filterSuspended]
+    [kw]
   );
+
+  // 输入防抖：150ms 后才真正过滤（input value 用即时值 filterText，视觉不卡）
+  useEffect(() => {
+    if (filterTimerRef.current) clearTimeout(filterTimerRef.current);
+    filterTimerRef.current = setTimeout(() => {
+      setNodeFilter(filterText);
+      setFilterSuspended(false); // 改关键词 → 重新匹配
+    }, 150);
+    return () => {
+      if (filterTimerRef.current) clearTimeout(filterTimerRef.current);
+    };
+  }, [filterText]);
 
   /* ---------------- 键盘导航 ----------------
    * ↑↓ 切换选中；→ 展开文件夹（已展开则进首子级）；← 收起文件夹（已收起则回父级） */
   const visibleNodes = useMemo(() => {
+    const items: { node: TreeNode; depth: number }[] = [];
     const list: TreeNode[] = [];
     const parentOf = new Map<string, TreeNode>();
-    const walk = (nodes: TreeNode[], parent?: TreeNode) => {
+    const walk = (nodes: TreeNode[], depth: number, parent?: TreeNode) => {
       for (const n of nodes) {
         if (parent) parentOf.set(n.id, parent);
+        items.push({ node: n, depth });
         list.push(n);
-        if (expanded.has(n.id) && n.children) walk(n.children.filter(matchSubtree), n);
+        if (expanded.has(n.id) && n.children) walk(n.children.filter(matchSubtree), depth + 1, n);
       }
     };
-    walk(roots);
-    return { list, parentOf };
+    walk(roots, 0);
+    return { items, list, parentOf };
   }, [roots, expanded, matchSubtree]);
+
+  /** 可见行数超阈值 → 走虚拟列表（双路径：小树保留展开/收起高度动画） */
+  const VIRTUAL_THRESHOLD = 500;
+  const useVirtual = visibleNodes.list.length > VIRTUAL_THRESHOLD;
+
+  /** 虚拟行高与树行一致（h-[26px]） */
+  const rowVirtualizer = useVirtualizer({
+    count: visibleNodes.list.length,
+    getScrollElement: () => treeRef.current,
+    estimateSize: () => 26,
+    overscan: 8,
+  });
+
+  /** 键盘导航选中行滚入视口（虚拟模式下不滚的话选中行可能不在 DOM） */
+  useEffect(() => {
+    if (!selected) return;
+    const idx = visibleNodes.list.findIndex((n) => n.id === selected);
+    if (idx < 0) return;
+    if (useVirtual) {
+      rowVirtualizer.scrollToIndex(idx, { align: 'auto' });
+    } else {
+      treeRef.current
+        ?.querySelector('.tree-row.active')
+        ?.scrollIntoView({ block: 'nearest' });
+    }
+    // rowVirtualizer 实例每次渲染新对象，但 scrollToIndex 幂等；只跟 selected 走
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, useVirtual]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -742,90 +790,105 @@ export function ConnectionTree() {
 
   /* ---------------- 渲染 ---------------- */
 
-  const renderNode = (node: TreeNode, depth: number) => {
+  /** 单行内容（递归路径与虚拟路径共用）；inlineError=true 时错误文案嵌进行内（虚拟模式无子容器） */
+  const rowContent = (node: TreeNode, depth: number, inlineError = false) => {
     const isOpen = expanded.has(node.id);
     const isSelected = selected === node.id;
     const canExpand = node.kind !== 'object';
 
     return (
-      <div key={node.id}>
-        {renderMenu(
-          node,
-          <div
-            className={cn(
-              'tree-row group flex h-[26px] cursor-default items-center gap-1 rounded px-1.5 text-xs',
-              isSelected && 'active',
-              node.kind === 'object' && 'cursor-grab active:cursor-grabbing'
-            )}
-            style={{ paddingLeft: 8 + depth * 14 }}
-            title={`${kindLabel(node)} · ${node.label}${node.comment ? ` — ${node.comment}` : ''}`}
-            draggable={node.kind === 'object'}
-            onDragStart={(e) => {
-              if (node.kind !== 'object') return;
-              const ref = node.payload?.tableRef;
-              if (!ref || !node.connId) return;
-              const payload: TreeDragPayload = {
-                type: 'dbobject',
-                connId: node.connId,
-                database: ref.database,
-                schema: ref.schema,
-                name: node.label,
-                objectKind: (node.payload?.kind as TreeDragPayload['objectKind']) ?? 'table',
-              };
-              e.dataTransfer.setData(TREE_DRAG_MIME, JSON.stringify(payload));
-              e.dataTransfer.setData('text/plain', node.label);
-              e.dataTransfer.effectAllowed = 'copy';
-            }}
-            onClick={() => {
-              setSelected(node.id);
-              // 鼠标左键：展开/收起（切换）
-              if (canExpand) toggle(node);
-            }}
-            onDoubleClick={() => {
-              // 表/视图 → 数据页；函数/过程 → 设计（与回车一致）
-              if (node.kind === 'object') openObject(node);
-            }}
-          >
-          {node.loadState === 'loading' ? (
-            <Loader2 size={12} className="shrink-0 animate-spin text-fg-subtle" />
-          ) : canExpand ? (
-            isOpen ? (
-              <ChevronDown size={12} className="shrink-0 text-fg-subtle" />
-            ) : (
-              <ChevronRight size={12} className="shrink-0 text-fg-subtle" />
-            )
+      <div
+        className={cn(
+          'tree-row group flex h-[26px] cursor-default items-center gap-1 rounded px-1.5 text-xs',
+          isSelected && 'active',
+          node.kind === 'object' && 'cursor-grab active:cursor-grabbing'
+        )}
+        style={{ paddingLeft: 8 + depth * 14 }}
+        title={`${kindLabel(node)} · ${node.label}${node.comment ? ` — ${node.comment}` : ''}${
+          node.loadState === 'error' && node.errorText ? ` — ${node.errorText}` : ''
+        }`}
+        draggable={node.kind === 'object'}
+        onDragStart={(e) => {
+          if (node.kind !== 'object') return;
+          const ref = node.payload?.tableRef;
+          if (!ref || !node.connId) return;
+          const payload: TreeDragPayload = {
+            type: 'dbobject',
+            connId: node.connId,
+            database: ref.database,
+            schema: ref.schema,
+            name: node.label,
+            objectKind: (node.payload?.kind as TreeDragPayload['objectKind']) ?? 'table',
+          };
+          e.dataTransfer.setData(TREE_DRAG_MIME, JSON.stringify(payload));
+          e.dataTransfer.setData('text/plain', node.label);
+          e.dataTransfer.effectAllowed = 'copy';
+        }}
+        onClick={() => {
+          setSelected(node.id);
+          // 鼠标左键：展开/收起（切换）
+          if (canExpand) toggle(node);
+        }}
+        onDoubleClick={() => {
+          // 表/视图 → 数据页；函数/过程 → 设计（与回车一致）
+          if (node.kind === 'object') openObject(node);
+        }}
+      >
+        {node.loadState === 'loading' ? (
+          <Loader2 size={12} className="shrink-0 animate-spin text-fg-subtle" />
+        ) : canExpand ? (
+          isOpen ? (
+            <ChevronDown size={12} className="shrink-0 text-fg-subtle" />
           ) : (
-            <span className="w-3 shrink-0" />
-          )}
+            <ChevronRight size={12} className="shrink-0 text-fg-subtle" />
+          )
+        ) : (
+          <span className="w-3 shrink-0" />
+        )}
 
-          {node.kind === 'connection' && <Server size={13} className="shrink-0 text-accent" />}
-          {node.kind === 'database' && <Database size={13} className="shrink-0 text-success/80" />}
-          {node.kind === 'category' && <Folder size={13} className="shrink-0 text-warning/80" />}
-          {node.kind === 'object' &&
-            (node.id.includes('/cat/view') ? (
-              <Eye size={13} className="shrink-0 text-fg-muted" />
-            ) : node.id.includes('/cat/function') ? (
-              <Braces size={13} className="shrink-0 text-fg-muted" />
-            ) : node.id.includes('/cat/procedure') ? (
-              <Cog size={13} className="shrink-0 text-fg-muted" />
-            ) : (
-              <Table2 size={13} className="shrink-0 text-fg-muted" />
-            ))}
+        {node.kind === 'connection' && <Server size={13} className="shrink-0 text-accent" />}
+        {node.kind === 'database' && <Database size={13} className="shrink-0 text-success/80" />}
+        {node.kind === 'category' && <Folder size={13} className="shrink-0 text-warning/80" />}
+        {node.kind === 'object' &&
+          (node.id.includes('/cat/view') ? (
+            <Eye size={13} className="shrink-0 text-fg-muted" />
+          ) : node.id.includes('/cat/function') ? (
+            <Braces size={13} className="shrink-0 text-fg-muted" />
+          ) : node.id.includes('/cat/procedure') ? (
+            <Cog size={13} className="shrink-0 text-fg-muted" />
+          ) : (
+            <Table2 size={13} className="shrink-0 text-fg-muted" />
+          ))}
 
-          <span className="min-w-0 truncate text-fg">{node.label}</span>
-          {node.comment && (
+        <span className="min-w-0 truncate text-fg">{node.label}</span>
+        {inlineError && node.loadState === 'error' && node.errorText ? (
+          <span className="flex min-w-0 items-center gap-1 truncate text-2xs text-danger">
+            <AlertCircle size={11} className="shrink-0" />
+            <span className="truncate selectable">{node.errorText}</span>
+          </span>
+        ) : (
+          node.comment && (
             <span
               className="min-w-0 max-w-[45%] shrink truncate text-2xs text-fg-subtle"
               title={node.comment}
             >
               {node.comment}
             </span>
-          )}
-          {node.meta && (
-            <span className="ml-auto shrink-0 text-2xs text-fg-subtle">{node.meta}</span>
-          )}
-          </div>
+          )
         )}
+        {node.meta && (
+          <span className="ml-auto shrink-0 text-2xs text-fg-subtle">{node.meta}</span>
+        )}
+      </div>
+    );
+  };
+
+  const renderNode = (node: TreeNode, depth: number) => {
+    const isOpen = expanded.has(node.id);
+
+    return (
+      <div key={node.id}>
+        {renderMenu(node, rowContent(node, depth))}
 
         {/* 子级：grid-rows 0fr↔1fr 高度过渡（展开/收起动画） */}
         <div className="anim-collapse" style={{ gridTemplateRows: isOpen ? '1fr' : '0fr' }}>
@@ -926,28 +989,45 @@ export function ConnectionTree() {
               <Plus size={13} /> 新建连接
             </Button>
           </div>
+        ) : useVirtual ? (
+          /* 虚拟列表路径（>500 可见行）：拍平渲染，只挂视口内的行；无展开高度动画 */
+          <div style={{ height: rowVirtualizer.getTotalSize(), position: 'relative' }}>
+            {rowVirtualizer.getVirtualItems().map((vi) => {
+              const item = visibleNodes.items[vi.index];
+              if (!item) return null;
+              const { node, depth } = item;
+              return (
+                <div
+                  key={node.id}
+                  className="absolute left-0 right-0"
+                  style={{ top: vi.start, height: 26 }}
+                >
+                  {renderMenu(node, rowContent(node, depth, true))}
+                </div>
+              );
+            })}
+          </div>
         ) : (
           roots.map((n) => renderNode(n, 0))
         )}
       </div>
 
-      {/* 实时过滤库/表/视图/函数；展开节点时暂停，改关键词重新生效 */}
+      {/* 实时过滤库/表/视图/函数；展开节点时暂停，改关键词重新生效（150ms 防抖） */}
       <div className="shrink-0 border-t border-border px-2 py-1.5">
         <input
           placeholder="过滤库 / 表 / 视图 / 函数…"
-          value={nodeFilter}
+          value={filterText}
           title={
-            filterSuspended && nodeFilter
+            filterSuspended && filterText
               ? '展开节点后已暂停筛选（显示全部内容）；修改关键词重新生效'
               : undefined
           }
           className={cn(
             'input h-7 text-xs',
-            filterSuspended && nodeFilter && 'opacity-60'
+            filterSuspended && filterText && 'opacity-60'
           )}
           onChange={(e) => {
-            setNodeFilter(e.target.value);
-            setFilterSuspended(false); // 改关键词 → 重新匹配
+            setFilterText(e.target.value); // 即时回显；真正过滤在防抖 effect 里
           }}
         />
       </div>

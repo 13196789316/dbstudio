@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AppError,
   QueryRequest,
@@ -51,9 +51,54 @@ export function useQueryResult() {
   const [result, setResult] = useState<QueryResult>(INITIAL);
   const cancelRef = useRef<(() => void) | null>(null);
 
+  /* 流式 chunk 合帧：到达先进缓冲，64ms 窗口内合并为一次 setState。
+     否则 1000 行/chunk 会触发上百次全树重渲，流式期间 UI 掉帧。 */
+  const pendingRef = useRef<{ idx: number; rows: RowBatch }[]>([]);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearFlush = () => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  };
+
+  const flushChunks = useCallback(() => {
+    clearFlush();
+    const pending = pendingRef.current;
+    if (pending.length === 0) return;
+    pendingRef.current = [];
+    setResult((s) => {
+      const sets = [...s.resultSets];
+      for (const { idx, rows } of pending) {
+        while (sets.length <= idx) sets.push(emptySet());
+        const cur = sets[idx];
+        sets[idx] = {
+          ...cur,
+          batches: [...cur.batches, rows],
+          rowCount: cur.rowCount + rows.rowCount,
+        };
+      }
+      return { ...s, resultSets: sets };
+    });
+  }, []);
+
+  const scheduleFlush = useCallback(() => {
+    if (timerRef.current !== null) return;
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      flushChunks();
+    }, 64);
+  }, [flushChunks]);
+
+  // 卸载：丢弃未合帧的缓冲，清定时器
+  useEffect(() => () => clearFlush(), []);
+
   const run = useCallback(
     async (connId: string, req: QueryRequest, opts: RunOptions = {}) => {
       cancelRef.current?.();
+      clearFlush();
+      pendingRef.current = []; // 新查询：丢弃上一次的残留 chunk
       const page = opts.pageSize ? (opts.page ?? 1) : null;
       setResult({ ...INITIAL, status: 'running', page });
 
@@ -85,18 +130,10 @@ export function useQueryResult() {
               });
             } else if (evt.type === 'chunk') {
               const idx = evt.resultSetIndex ?? 0;
-              setResult((s) => {
-                const sets = [...s.resultSets];
-                while (sets.length <= idx) sets.push(emptySet());
-                const cur = sets[idx];
-                sets[idx] = {
-                  ...cur,
-                  batches: [...cur.batches, evt.rows],
-                  rowCount: cur.rowCount + evt.rows.rowCount,
-                };
-                return { ...s, resultSets: sets };
-              });
+              pendingRef.current.push({ idx, rows: evt.rows });
+              scheduleFlush();
             } else if (evt.type === 'end') {
+              flushChunks(); // 冲刷残留 chunk 再落 done，避免行数闪变
               setResult((s) => ({
                 ...s,
                 status: 'done',
@@ -104,6 +141,7 @@ export function useQueryResult() {
               }));
               cancelRef.current = null;
             } else if (evt.type === 'error') {
+              flushChunks();
               setResult((s) => ({ ...s, status: 'error', error: evt.error }));
               cancelRef.current = null;
             }
@@ -111,6 +149,7 @@ export function useQueryResult() {
         );
         cancelRef.current = () => {
           cancel();
+          flushChunks(); // 取消时已到的 chunk 仍要显示
           setResult((s) =>
             s.status === 'done' || s.status === 'error' ? s : { ...s, status: 'canceled' }
           );

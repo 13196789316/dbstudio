@@ -28,6 +28,9 @@ interface HistoryRow {
   errorMessage?: string;
 }
 
+/** 渲染上限：历史可达 2000+ 条，全量 DOM 打开即卡；超出截断并提示 */
+const RENDER_CAP = 500;
+
 export function HistoryDialog({ open, onClose, connId, onOpenSql }: Props) {
   const [rows, setRows] = useState<HistoryRow[]>([]);
   const [loading, setLoading] = useState(false);
@@ -108,8 +111,14 @@ export function HistoryDialog({ open, onClose, connId, onOpenSql }: Props) {
               <span className="text-2xs">执行过的 SQL（含超时与失败）会自动记录</span>
             </div>
           ) : (
-            <div className="divide-y divide-border/60">
-              {rows.map((r) => (
+            <>
+              {rows.length > RENDER_CAP && (
+                <div className="border-b border-border bg-surface-2 px-4 py-1.5 text-2xs text-fg-subtle">
+                  仅显示最近 {RENDER_CAP} 条（共 {rows.length} 条），缩小连接范围可看到更早记录
+                </div>
+              )}
+              <div className="divide-y divide-border/60">
+                {rows.slice(0, RENDER_CAP).map((r) => (
                 <div key={r.id} className="group px-4 py-2.5 hover:bg-surface-2/60">
                   <div className="mb-1 flex items-center gap-2 text-2xs">
                     <span className="flex items-center gap-1 text-fg-subtle">
@@ -167,8 +176,9 @@ export function HistoryDialog({ open, onClose, connId, onOpenSql }: Props) {
                     <div className="mt-1 truncate text-2xs text-danger">{r.errorMessage}</div>
                   )}
                 </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            </>
           )}
         </div>
     </ModalShell>

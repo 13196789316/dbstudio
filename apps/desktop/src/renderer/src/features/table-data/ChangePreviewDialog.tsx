@@ -1,7 +1,8 @@
 /**
  * 变更预览：展示将要执行的 SQL → 确认 → 事务提交 → 冲突检测
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { X, Loader2, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { Button } from '@dbstudio/ui-kit';
 import type { CellValue } from '@dbstudio/shared';
@@ -45,6 +46,16 @@ export function ChangePreviewDialog({
   const [applying, setApplying] = useState(false);
   const [conflicts, setConflicts] = useState<string[]>([]);
   const [confirmed, setConfirmed] = useState(false);
+
+  /* 语句 > 200 条时虚拟化（批量 DML 可达数千条，全量 DOM 打开即卡）；行高不定走 measureElement */
+  const listRef = useRef<HTMLDivElement>(null);
+  const virtualize = statements.length > 200;
+  const listVirtualizer = useVirtualizer({
+    count: virtualize ? statements.length : 0,
+    getScrollElement: () => listRef.current,
+    estimateSize: () => 72,
+    overscan: 6,
+  });
 
   // 打开时生成预览 SQL（dryRun）
   useEffect(() => {
@@ -120,7 +131,7 @@ export function ChangePreviewDialog({
           </Button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-auto p-4">
+        <div ref={listRef} className="min-h-0 flex-1 overflow-auto p-4">
           {loading ? (
             <div className="flex items-center gap-2 py-6 text-xs text-fg-muted">
               <Loader2 size={13} className="animate-spin" /> 生成 SQL…
@@ -140,16 +151,47 @@ export function ChangePreviewDialog({
                   </span>
                 </span>
               </div>
-              {statements.map((s, i) => (
-                <div key={i} className="rounded border border-border">
-                  <div className="border-b border-border bg-surface-2 px-2.5 py-1 text-2xs text-fg-muted">
-                    {s.label}
-                  </div>
-                  <pre className="selectable overflow-x-auto px-2.5 py-2 font-mono text-2xs leading-relaxed text-fg">
-                    {s.sql}
-                  </pre>
+              {virtualize ? (
+                /* 虚拟化路径：只挂视口内语句；space-y 间距由 margin 模拟（virtualizer 按连续块计算） */
+                <div
+                  style={{ height: listVirtualizer.getTotalSize(), position: 'relative' }}
+                  className="space-y-0"
+                >
+                  {listVirtualizer.getVirtualItems().map((vi) => {
+                    const s = statements[vi.index];
+                    if (!s) return null;
+                    return (
+                      <div
+                        key={vi.index}
+                        data-index={vi.index}
+                        ref={listVirtualizer.measureElement}
+                        className="absolute left-0 right-0"
+                        style={{ top: vi.start }}
+                      >
+                        <div className="mb-2 rounded border border-border">
+                          <div className="border-b border-border bg-surface-2 px-2.5 py-1 text-2xs text-fg-muted">
+                            {s.label}
+                          </div>
+                          <pre className="selectable overflow-x-auto px-2.5 py-2 font-mono text-2xs leading-relaxed text-fg">
+                            {s.sql}
+                          </pre>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-              ))}
+              ) : (
+                statements.map((s, i) => (
+                  <div key={i} className="rounded border border-border">
+                    <div className="border-b border-border bg-surface-2 px-2.5 py-1 text-2xs text-fg-muted">
+                      {s.label}
+                    </div>
+                    <pre className="selectable overflow-x-auto px-2.5 py-2 font-mono text-2xs leading-relaxed text-fg">
+                      {s.sql}
+                    </pre>
+                  </div>
+                ))
+              )}
             </div>
           )}
         </div>
