@@ -71,7 +71,11 @@ const baseTheme = EditorView.theme({
   '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': {
     backgroundColor: 'rgb(var(--c-accent) / 0.22)',
   },
-  '.cm-cursor': { borderLeftColor: 'rgb(var(--c-accent))' },
+  '.cm-cursor, .cm-dropCursor': {
+    borderLeftColor: 'rgb(var(--c-accent))',
+    // 平滑光标：短距跟手、跳转/补全接受后滑到位（动效关闭/减弱动态时被全局规则压为瞬时）
+    transition: 'transform 0.12s cubic-bezier(0.2, 0.7, 0.25, 1), left 0.12s ease-out, top 0.12s ease-out',
+  },
   '.cm-tooltip': {
     backgroundColor: 'rgb(var(--c-surface))',
     border: '1px solid rgb(var(--c-border))',

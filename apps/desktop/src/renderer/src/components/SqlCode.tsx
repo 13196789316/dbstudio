@@ -71,6 +71,10 @@ export function SqlCode({
               border: 'none',
             },
             '&.cm-focused': { outline: 'none' },
+            '.cm-cursor, .cm-dropCursor': {
+              transition:
+                'transform 0.12s cubic-bezier(0.2, 0.7, 0.25, 1), left 0.12s ease-out, top 0.12s ease-out',
+            },
           }),
         ],
       }),
