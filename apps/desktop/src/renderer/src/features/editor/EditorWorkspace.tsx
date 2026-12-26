@@ -135,7 +135,8 @@ export function EditorWorkspace() {
     const colNames = set?.meta?.columns.map((c) => c.name) ?? [];
     const pkVals = editCtx.pkCols.map((c) => cellAt(rowIdx, c));
     if (pkVals.some((v) => v === null || v === undefined)) return;
-    const key = pkVals.map(String).join('|');
+    // 以行号为键：结果固定（新查询会清空变更），显示覆盖按行号回写
+    const key = String(rowIdx);
     const original: Record<string, CellValue> = {};
     for (const c of colNames) original[c] = cellAt(rowIdx, c);
     const newVal: CellValue = value === 'NULL' || value === '' ? null : value;
@@ -170,9 +171,17 @@ export function EditorWorkspace() {
     if (!editCtx) return 'normal';
     const pkVals = editCtx.pkCols.map((c) => cellAt(rowIdx, c));
     if (pkVals.some((v) => v === null || v === undefined)) return 'normal';
-    const key = pkVals.map(String).join('|');
-    return cellChanges.get(key)?.changed.has(col) ? 'updated' : 'normal';
+    return cellChanges.get(String(rowIdx))?.changed.has(col) ? 'updated' : 'normal';
   };
+
+  /** 已改动单元格的显示覆盖：rowIdx:col → 新值（失焦后不回跳） */
+  const cellOverrides = useMemo(() => {
+    const map: Record<string, CellValue> = {};
+    for (const [rowKey, ch] of cellChanges) {
+      for (const col of ch.changed) map[`${rowKey}:${col}`] = ch.values[col];
+    }
+    return map;
+  }, [cellChanges]);
 
   const editorRef = useRef<SqlEditorHandle>(null);
   // SQL 编辑器高度（拖拽调整与结果区的占比；持久化）
@@ -837,6 +846,7 @@ export function EditorWorkspace() {
                   batches={batches}
                   unstableOrder={result.unstableOrder}
                   editable={!!editCtx}
+                  cellOverrides={cellOverrides}
                   getCellState={getCellState}
                   onCommitCell={commitCell}
                   onExport={() => setShowExport(true)}

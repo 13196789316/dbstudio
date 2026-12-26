@@ -31,6 +31,8 @@ interface Props {
   tableComment?: string;
   /** 列注释（列头下方灰字展示） */
   columnComments?: Record<string, string>;
+  /** 单元格显示覆盖（查询结果就地编辑：`${rowIdx}:${col}` → 新值） */
+  cellOverrides?: Record<string, CellValue>;
   getCellState?: (rowIdx: number, col: string) => CellState;
   getRowState?: (rowIdx: number) => RowState;
   onCommitCell?: (rowIdx: number, col: string, value: string) => void;
@@ -52,6 +54,7 @@ export function ResultGrid({
   batches,
   unstableOrder,
   editable,
+  cellOverrides,
   sorts,
   onHeaderSort,
   tableComment,
@@ -95,6 +98,10 @@ export function ResultGrid({
   const totalWidth =
     56 + columns.reduce((sum, c) => sum + (colWidths[c.name] ?? 140), 0);
 
+  /** 单元格取值：编辑覆盖优先，否则原始批次数据 */
+  const cellRaw = (rowIdx: number, col: string): CellValue | undefined =>
+    cellOverrides?.[`${rowIdx}:${col}`] ?? store.data[col]?.[rowIdx];
+
   /** 任一列有注释 → 表头加高一行放灰字注释 */
   const showColComments = columns.some((c) => !!columnComments?.[c.name]);
 
@@ -103,7 +110,7 @@ export function ResultGrid({
       const lines: string[] = [];
       if (withHeader) lines.push(columns.map((c) => c.name).join('\t'));
       lines.push(
-        columns.map((c) => displayCell(store.data[c.name]?.[rowIdx]).text).join('\t')
+        columns.map((c) => displayCell(cellRaw(rowIdx, c.name)).text).join('\t')
       );
       void navigator.clipboard.writeText(lines.join('\n'));
       setCopied(true);
@@ -115,7 +122,7 @@ export function ResultGrid({
   const copyAll = useCallback(() => {
     const lines: string[] = [columns.map((c) => c.name).join('\t')];
     for (let i = 0; i < store.rows; i++) {
-      lines.push(columns.map((c) => displayCell(store.data[c.name]?.[i]).text).join('\t'));
+      lines.push(columns.map((c) => displayCell(cellRaw(i, c.name)).text).join('\t'));
     }
     void navigator.clipboard.writeText(lines.join('\n'));
     setCopied(true);
@@ -304,7 +311,7 @@ export function ResultGrid({
                     )}
                   </div>
                   {columns.map((c) => {
-                    const raw = store.data[c.name]?.[i];
+                    const raw = cellRaw(i, c.name);
                     const cell = displayCell(raw);
                     const cellState = getCellState?.(i, c.name) ?? 'normal';
                     const isEditing = editing?.rowIdx === i && editing.col === c.name;
