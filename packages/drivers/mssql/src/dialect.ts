@@ -182,9 +182,20 @@ interface TediousErrorLike {
 }
 
 export function normalizeError(raw: unknown): AppError {
-  const e = (raw ?? {}) as TediousErrorLike;
+  // tedious 有时用 AggregateError 包装（自身 message 为空，真实错误在 errors[] 里）
+  const agg = raw as { errors?: unknown[] } | null;
+  const inner =
+    agg && Array.isArray(agg.errors) && agg.errors.length > 0
+      ? (agg.errors[0] as TediousErrorLike)
+      : null;
+  const e = (inner ?? raw ?? {}) as TediousErrorLike;
   const num = e.number;
-  const message = e.message ?? String(raw);
+  // message 兜底链：内层 → 自身 → 错误号 → 通用文案（绝不为空，避免 UI 显示空白错误）
+  const message =
+    e.message ||
+    (num !== undefined ? `SQL Server 错误号 ${num}` : '') ||
+    ((raw as Error)?.message ?? '') ||
+    '数据库执行失败（无详细信息）';
   let code: ErrorCode = 'ERR_INTERNAL';
   let retriable = false;
   let hint: string | undefined;

@@ -662,10 +662,12 @@ export class MssqlConnection implements Connection {
     let resultSetIndex = -1; // 当前结果集编号
     let seenMeta = false;
 
+    let failErr: ReturnType<typeof normalizeError> | null = null;
     const request = new tedious.Request(rewritten, (err) => {
       this.activeRequests.delete(request);
       if (err) {
-        queue.fail(normalizeError(err));
+        failErr = normalizeError(err);
+        queue.fail(failErr);
         return;
       }
       // 收尾：最后一个结果集的剩余行
@@ -718,11 +720,13 @@ export class MssqlConnection implements Connection {
     this.activeRequests.add(request);
     this.conn.execSql(request);
 
-    // 等首个 columnMetadata 以拿到 meta
-    while (!meta) {
+    // 等首个 columnMetadata 以拿到 meta；报错时永远等不到 → 必须随失败退出，
+    // 否则 query() 挂死、错误事件发不出，UI 一直停在「查询中」
+    while (!meta && !failErr) {
       await new Promise((r) => setTimeout(r, 5));
       if (signal.aborted) break;
     }
+    if (failErr) throw failErr;
 
     return {
       meta: meta ?? { columns: [], pagingStrategy: 'stream-all' },

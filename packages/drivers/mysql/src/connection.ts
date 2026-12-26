@@ -488,6 +488,7 @@ export class MysqlConnection implements Connection {
     const acc = new ColumnAccumulator();
     let meta: ResultSetMeta | null = null;
 
+    let failErr: ReturnType<typeof normalizeError> | null = null;
     const q = this.raw().query(req.sql, req.params ?? []);
     let resultSetIndex = -1;
     let seenMeta = false;
@@ -521,7 +522,8 @@ export class MysqlConnection implements Connection {
     });
     stream.on('error', (e: unknown) => {
       signal.removeEventListener('abort', onAbort);
-      queue.fail(normalizeError(e));
+      failErr = normalizeError(e);
+      queue.fail(failErr);
     });
     stream.on('end', () => {
       signal.removeEventListener('abort', onAbort);
@@ -530,11 +532,12 @@ export class MysqlConnection implements Connection {
       queue.end();
     });
 
-    // 等字段元数据就绪
-    while (!meta) {
+    // 等字段元数据就绪；报错时随失败退出，避免 query() 挂死
+    while (!meta && !failErr) {
       await new Promise((r) => setTimeout(r, 5));
       if (signal.aborted) break;
     }
+    if (failErr) throw failErr;
 
     return {
       meta: meta ?? { columns: [] },
