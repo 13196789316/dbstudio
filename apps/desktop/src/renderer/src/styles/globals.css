@@ -47,12 +47,13 @@ body,
   overflow: hidden;
 }
 
-/* 设置：UI 字号整体缩放（日间/夜间之外的第三维） */
+/* 设置：UI 字号整体缩放（日间/夜间之外的第三维）
+   注意：#root 自身带 zoom 时，百分比高度已在缩放坐标系内解析
+   （= 物理高度 / zoom），无需再除以 zoom——除两次会导致下方留白。
+   应用根容器用 h-full（不能用 h-screen：vh 是物理像素，不随 zoom 缩放）。 */
 #root {
   zoom: var(--ui-zoom, 1);
-  /* zoom 放大布局但视口高度不跟着放大 → 按缩放比折算，
-     否则整体高度溢出视口，底部控件（如树筛选框）被推出屏幕 */
-  height: calc(100% / var(--ui-zoom, 1));
+  height: 100%;
 }
 
 body {
