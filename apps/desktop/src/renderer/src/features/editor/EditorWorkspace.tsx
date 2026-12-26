@@ -18,21 +18,22 @@ import {
   GitBranch,
 } from 'lucide-react';
 import { Button, cn, ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut } from '@dbstudio/ui-kit';
-import type { ConnConfig } from '@dbstudio/shared';
+import type { CellValue, ConnConfig } from '@dbstudio/shared';
 import { displayDbType } from '@dbstudio/shared';
-import { useWorkspace } from '@/stores/workspace';
+import { useWorkspace, type TableRef } from '@/stores/workspace';
 import { useQueryResult } from '@/lib/useQueryResult';
 import { rpc, errorMessage } from '@/lib/rpc';
 import { readTreeDragPayload, defaultSelectSql, TREE_DRAG_MIME } from '@/lib/dragdrop';
-import { isUnconditionalWrite } from '@dbstudio/sql-intel';
+import { isUnconditionalWrite, detectSingleTable } from '@dbstudio/sql-intel';
 import { SqlEditor, type EditorCatalog, type SqlEditorHandle } from './SqlEditor';
 import { HSplitter } from '@/components/HSplitter';
-import { ResultGrid } from '@/features/grid/ResultGrid';
+import { ResultGrid, type CellState } from '@/features/grid/ResultGrid';
 import { PlanView } from '@/features/plan/PlanView';
 import type { PlanNode } from '@dbstudio/shared';
 import { ExportDialog } from '@/features/export/ExportDialog';
 import { TableDataTab } from '@/features/table-data/TableDataTab';
 import { HistoryDialog } from '@/features/history/HistoryDialog';
+import { ChangePreviewDialog } from '@/features/table-data/ChangePreviewDialog';
 import { TableDesigner } from '@/features/table-designer/TableDesigner';
 import { DefinitionDesigner } from '@/features/table-designer/DefinitionDesigner';
 import { RoutineDesigner } from '@/features/table-designer/RoutineDesigner';
@@ -47,6 +48,132 @@ export function EditorWorkspace() {
   const active = tabs.find((t) => t.id === activeTabId);
 
   const { result, meta, batches, rowCount, run, cancel, setActiveSet } = useQueryResult();
+
+  /* ---------------- 结果集就地编辑（单表查询 + 结果含主键） ---------------- */
+  const [editCtx, setEditCtx] = useState<{
+    connId: string;
+    table: TableRef;
+    tableCols: Set<string>;
+    pkCols: string[];
+  } | null>(null);
+  const [cellChanges, setCellChanges] = useState<
+    Map<string, { original: Record<string, CellValue>; values: Record<string, CellValue>; changed: Set<string> }>
+  >(new Map());
+  const [showChangePreview, setShowChangePreview] = useState(false);
+
+  /** 当前结果集第 rowIdx 行 col 列的原始值（跨批次定位） */
+  const cellAt = (rowIdx: number, col: string): CellValue => {
+    const set = result.resultSets[result.activeSet];
+    let i = rowIdx;
+    for (const b of set?.batches ?? []) {
+      if (i < b.rowCount) return (b.data[col] ?? [])[i] ?? null;
+      i -= b.rowCount;
+    }
+    return null;
+  };
+
+  // 查询完成 → 尝试识别单表 + 校验主键在结果中 → 开启编辑
+  useEffect(() => {
+    if (result.status === 'running' || result.status === 'streaming') {
+      setEditCtx(null);
+      setCellChanges(new Map());
+      return;
+    }
+    if (result.status !== 'done') return;
+    const set = result.resultSets[result.activeSet];
+    const cols = set?.meta?.columns.map((c) => c.name) ?? [];
+    if (result.resultSets.length !== 1 || cols.length === 0 || !active?.connId) {
+      setEditCtx(null);
+      return;
+    }
+    const ref = detectSingleTable(active.sql, dialect);
+    if (!ref) {
+      setEditCtx(null);
+      return;
+    }
+    const table: TableRef = {
+      database: ref.database ?? active.database ?? '',
+      schema: ref.schema,
+      table: ref.table,
+    };
+    if (!table.database) {
+      setEditCtx(null);
+      return;
+    }
+    let alive = true;
+    rpc('table.getDef', { connId: active.connId, table })
+      .then((res) => {
+        if (!alive) return;
+        const def = res.def as unknown as { primaryKey?: string[]; columns?: { name: string }[] };
+        const pk = def.primaryKey ?? [];
+        // 主键必须全部出现在结果列里，否则无法定位行
+        if (pk.length === 0 || !pk.every((c) => cols.includes(c))) {
+          setEditCtx(null);
+          return;
+        }
+        setEditCtx({
+          connId: active.connId!,
+          table,
+          tableCols: new Set((def.columns ?? []).map((c) => c.name)),
+          pkCols: pk,
+        });
+      })
+      .catch(() => {
+        if (alive) setEditCtx(null);
+      });
+    return () => {
+      alive = false;
+    };
+    // 仅在查询结果变化时重新检测（输入 SQL 不重置编辑状态）
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [result]);
+
+  /** 单元格提交 → 变更集（原值做乐观锁） */
+  const commitCell = (rowIdx: number, col: string, value: string) => {
+    if (!editCtx || !editCtx.tableCols.has(col)) return; // 计算列等非表列不可写
+    const set = result.resultSets[result.activeSet];
+    const colNames = set?.meta?.columns.map((c) => c.name) ?? [];
+    const pkVals = editCtx.pkCols.map((c) => cellAt(rowIdx, c));
+    if (pkVals.some((v) => v === null || v === undefined)) return;
+    const key = pkVals.map(String).join('|');
+    const original: Record<string, CellValue> = {};
+    for (const c of colNames) original[c] = cellAt(rowIdx, c);
+    const newVal: CellValue = value === 'NULL' || value === '' ? null : value;
+    const prevVal = original[col];
+    const unchanged =
+      (prevVal === null && newVal === null) ||
+      (prevVal !== null && newVal !== null && String(prevVal) === String(newVal));
+    setCellChanges((prev) => {
+      const next = new Map(prev);
+      const ex = next.get(key);
+      if (unchanged) {
+        if (ex) {
+          const changed = new Set(ex.changed);
+          changed.delete(col);
+          if (changed.size === 0) next.delete(key);
+          else next.set(key, { ...ex, changed });
+        }
+        return next;
+      }
+      const changed = new Set(ex?.changed ?? []);
+      changed.add(col);
+      next.set(key, {
+        original: ex?.original ?? original,
+        values: { ...(ex?.values ?? original), [col]: newVal },
+        changed,
+      });
+      return next;
+    });
+  };
+
+  const getCellState = (rowIdx: number, col: string): CellState => {
+    if (!editCtx) return 'normal';
+    const pkVals = editCtx.pkCols.map((c) => cellAt(rowIdx, c));
+    if (pkVals.some((v) => v === null || v === undefined)) return 'normal';
+    const key = pkVals.map(String).join('|');
+    return cellChanges.get(key)?.changed.has(col) ? 'updated' : 'normal';
+  };
+
   const editorRef = useRef<SqlEditorHandle>(null);
   // SQL 编辑器高度（拖拽调整与结果区的占比；持久化）
   const [editorH, setEditorH] = useState(() =>
@@ -623,6 +750,16 @@ export function EditorWorkspace() {
                   >
                     下一页
                   </Button>
+                  {editCtx && cellChanges.size > 0 && (
+                    <Button
+                      size="sm"
+                      className="h-6 px-2 text-2xs"
+                      title="预览并写回结果集中的修改"
+                      onClick={() => setShowChangePreview(true)}
+                    >
+                      应用 ({cellChanges.size})
+                    </Button>
+                  )}
                 </div>
               )}
             </div>
@@ -699,6 +836,9 @@ export function EditorWorkspace() {
                   columns={meta?.columns ?? []}
                   batches={batches}
                   unstableOrder={result.unstableOrder}
+                  editable={!!editCtx}
+                  getCellState={getCellState}
+                  onCommitCell={commitCell}
                   onExport={() => setShowExport(true)}
                 />
               ) : (
@@ -708,6 +848,30 @@ export function EditorWorkspace() {
               )}
             </div>
           </div>
+
+          {editCtx && (
+            <ChangePreviewDialog
+              open={showChangePreview}
+              onClose={() => setShowChangePreview(false)}
+              connId={editCtx.connId}
+              table={editCtx.table}
+              changes={[...cellChanges.values()].map((c) => ({ ...c, kind: 'existing' as const }))}
+              deleted={[]}
+              pkCols={editCtx.pkCols}
+              colNames={meta?.columns.map((c) => c.name) ?? []}
+              onApplied={(msg) => {
+                setShowChangePreview(false);
+                setCellChanges(new Map());
+                setMessages((m) => [...m, { kind: 'ok', text: msg }]);
+                // 写回后重跑当前页，刷新结果
+                execute(active?.sql ?? '', 'all', result.page ?? 1);
+              }}
+              onError={(msg) => {
+                setShowChangePreview(false);
+                setMessages((m) => [...m, { kind: 'err', text: msg }]);
+              }}
+            />
+          )}
 
           <HistoryDialog
             open={showHistory}

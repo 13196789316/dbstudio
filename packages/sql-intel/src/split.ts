@@ -176,3 +176,67 @@ export function extractTopLevelOrderBy(sql: string): {
   const clause = idx.topLevelOrderBy.clause.replace(/^\s*ORDER\s+BY\s+/i, '').trim();
   return { body, orderBy: clause || null };
 }
+
+/* ------------------------------------------------------------------ */
+/* 单表查询检测（结果集就地编辑的前置条件）                              */
+/* ------------------------------------------------------------------ */
+
+export interface SingleTableRef {
+  database?: string;
+  schema?: string;
+  table: string;
+}
+
+const unquoteIdent = (s: string): string =>
+  s.replace(/^\[/, '').replace(/\]$/, '').replace(/^`/, '').replace(/`$/, '').replace(/^"/, '').replace(/"$/, '');
+
+/**
+ * 保守检测「可写回的单表查询」：
+ * SELECT ... FROM <table> [别名] [WHERE] [ORDER BY] [LIMIT/OFFSET]
+ * 拒绝：JOIN / UNION / GROUP BY / 子查询 / FROM 多表 / SELECT 列表中的函数或子查询列
+ * （top(n) 例外）。检测失败返回 null → 结果集只读。
+ */
+export function detectSingleTable(
+  sql: string,
+  dialect: 'mssql' | 'mysql' | 'pg'
+): SingleTableRef | null {
+  const s = sql
+    .replace(/--[^\n]*/g, ' ')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .trim()
+    .replace(/;+\s*$/, '');
+  if (!/^select\b/i.test(s)) return null;
+  if (/\b(join|union)\b/i.test(s)) return null;
+  if (/\bgroup\s+by\b/i.test(s)) return null;
+
+  const ident = '(?:\\[[^\\]]*\\]|`[^`]+`|"[^"]+"|[\\w$#]+)';
+  const fromRe = new RegExp(`\\bfrom\\s+(${ident}(?:\\s*\\.\\s*${ident})*)`, 'i');
+  const m = fromRe.exec(s);
+  if (!m) return null;
+
+  // SELECT 列表：去掉 top(n) 后不允许括号（子查询/函数列不可写回）
+  const selectClause = s.slice(0, m.index).replace(/\btop\s*\(\s*\d+\s*\)/gi, '');
+  if (selectClause.includes('(')) return null;
+
+  const after = s.slice(m.index + m[0].length);
+  if (/^\s*\(/.test(after) || /^\s*,/.test(after)) return null; // 子查询 / 多表
+
+  // 去掉可选别名（不吞掉 WHERE/ORDER 等关键字）
+  const rest = after
+    .replace(
+      /^\s+(?:as\s+)?(?!(?:where|order|limit|offset|fetch|option|for|having)\b)(?:\[[^\]]+\]|`[^`]+`|"[^"]+"|[\w$#]+)/i,
+      ''
+    )
+    .trim();
+  if (rest && !/^(where\b|order\s+by\b|limit\b|offset\b|fetch\b|option\b)/i.test(rest)) return null;
+
+  const parts = m[1].split('.').map((p) => unquoteIdent(p.trim()));
+  if (parts.length >= 3) return { database: parts[0], schema: parts[1], table: parts[2] };
+  if (parts.length === 2) {
+    // mysql：db.table；mssql/pg：schema.table（PG 不支持跨库）
+    return dialect === 'mysql'
+      ? { database: parts[0], table: parts[1] }
+      : { schema: parts[0], table: parts[1] };
+  }
+  return { table: parts[0] };
+}
